@@ -1,4 +1,4 @@
-﻿using MadWizard.Desomnia.Configuration;
+using MadWizard.Desomnia.Configuration;
 using MadWizard.Desomnia.Network.Configuration.Options;
 using MadWizard.Desomnia.Network.Configuration.Services;
 using System.Text;
@@ -11,13 +11,11 @@ namespace MadWizard.Desomnia.Network.Configuration.Hosts
 
         // Options
         #region         DemandOptions
-        DemandSource?   DemandSource                { get; set; }
         TimeSpan?       DemandTimeout               { get; set; }
         int?            DemandParallel              { get; set; }
 
         public DemandOptions MakeDemandOptions(NetworkMonitorConfig network) => new()
         {
-            Source      = DemandSource          ?? network.DemandSource,
             Timeout     = DemandTimeout         ?? network.DemandTimeout,
             Parallel    = DemandParallel        ?? network.DemandParallel,
             Forward     = false

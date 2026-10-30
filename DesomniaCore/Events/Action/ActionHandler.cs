@@ -41,6 +41,7 @@ namespace MadWizard.Desomnia.Events
         public ActionInvocation? PrepareWithContext(EventMetaObject actor, IReadOnlyList<object>? arguments, params object[] context)
         {
             var parameters = new object?[method.GetParameters().Length];
+            CancellationToken cancellationToken = default;
 
             var candidates = new List<object>(context);       // context objects are CONSUMED when
                                                               // bound (§9.3) — one object, one parameter
@@ -48,6 +49,14 @@ namespace MadWizard.Desomnia.Events
             for (int i = 0; i < parameters.Length; i++)
             {
                 var paramter = method.GetParameters()[i];
+
+                if (paramter.ParameterType == typeof(CancellationToken))
+                {
+                    if (!cancellationToken.CanBeCanceled)
+                        cancellationToken = actor.ActionCancellationToken;
+                    parameters[i] = cancellationToken;
+                    continue;
+                }
 
                 var value = candidates.Where(obj => paramter.ParameterType.IsAssignableFrom(obj.GetType())).FirstOrDefault();
 
@@ -75,7 +84,7 @@ namespace MadWizard.Desomnia.Events
                 parameters[i] = value;
             } 
 
-            return new ActionInvocation(actor, method, parameters);
+            return new ActionInvocation(actor, method, parameters, cancellationToken);
         }
     }
 }

@@ -1,5 +1,6 @@
 using MadWizard.Desomnia.Configuration;
 using MadWizard.Desomnia.Events;
+using MadWizard.Desomnia.Network.Capture;
 using MadWizard.Desomnia.Network.Demand;
 using MadWizard.Desomnia.Network.Filter;
 
@@ -12,6 +13,16 @@ namespace MadWizard.Desomnia.Network.Watch
         private long _countBytesIn,  _countPacketsIn;
         private long _countBytesOut, _countPacketsOut;
 
+        public required Lazy<IFilter>           Filter { get; init; }
+        public required IFilterContextParser    Parser { get; init; }
+
+        public abstract bool CanTriggerDemand(INetworkCapture capture);
+
+        internal IFilterContext CreateContext(ReadOnlySpan<INetworkCapture> captures, FlowDirection direction = FlowDirection.Inbound)
+        {
+            return Parser.CreateContext(captures, direction);
+        }
+
         public TransmissionThreshold? Threshold { get; set; }
 
         public bool IsWatching { get; private set; }
@@ -22,14 +33,6 @@ namespace MadWizard.Desomnia.Network.Watch
                 throw new InvalidOperationException($"Watch has already been started.");
 
             IsWatching = true;
-        }
-
-        internal protected virtual async Task StopWatch(bool gracefully)
-        {
-            if (!IsWatching)
-                throw new InvalidOperationException($"Watch has not been started.");
-
-            IsWatching = false;
         }
 
         protected void ReportNetworkTraffic(long? bytes = null, FlowDirection direction = FlowDirection.Inbound)
@@ -67,22 +70,9 @@ namespace MadWizard.Desomnia.Network.Watch
             }
         }
 
-        protected internal async Task TriggerDemandAsync(DemandEvent @event)
+        protected internal virtual async Task TriggerDemandAsync(DemandEvent @event)
         {
             await base.TriggerDemandAsync(@event);
-        }
-
-        /**
-         * The speed to report alongside a demand, or null where the threshold asked about an
-         * amount (or about packets, which have no size to average) – the token then says what was
-         * measured in the same terms the question was put in, and says nothing where it cannot.
-         */
-        protected double? ThresholdRate(TimeSpan since, long bytes)
-        {
-            if (Threshold is not { ByteUnit: not null, TimeUnit: not null } || since <= TimeSpan.Zero)
-                return null;
-
-            return bytes / since.TotalSeconds;
         }
 
         protected bool HadThresholdTraffic(TimeSpan since, out long bytes)
@@ -127,6 +117,14 @@ namespace MadWizard.Desomnia.Network.Watch
 
                 _cancelIdleActions = true;
             }
+        }
+
+        internal protected virtual async Task StopWatch(bool gracefully)
+        {
+            if (!IsWatching)
+                throw new InvalidOperationException($"Watch has not been started.");
+
+            IsWatching = false;
         }
     }
 }

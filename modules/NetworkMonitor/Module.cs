@@ -211,6 +211,10 @@ namespace MadWizard.Desomnia.Network
                 .AsImplementedInterfaces()
                 .InstancePerNetwork();
 
+            builder.RegisterType<DemandRequestCoordinator>()
+                .InstancePerNetworkHost()
+                .AsSelf();
+
             // --- Request Scope ---- //
 
             builder.RegisterType<DemandRequest>()

@@ -26,4 +26,8 @@
     <InternalsVisibleTo Include="FirewallMonitor.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Folder Include="Context\Lookup\" />
+  </ItemGroup>
+
 </Project>

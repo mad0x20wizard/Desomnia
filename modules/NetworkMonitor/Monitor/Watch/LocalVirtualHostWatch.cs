@@ -1,10 +1,9 @@
-using MadWizard.Desomnia.Network.Capture;
 using MadWizard.Desomnia.Events;
+using MadWizard.Desomnia.Network.Capture;
 using MadWizard.Desomnia.Network.Configuration.Options;
 using MadWizard.Desomnia.Network.Demand;
 using MadWizard.Desomnia.Network.Manager;
 using Microsoft.Extensions.Logging;
-using PacketDotNet;
 using System.Net;
 using System.Net.NetworkInformation;
 
@@ -22,7 +21,7 @@ namespace MadWizard.Desomnia.Network.Watch
          * resulting in the Sleep Proxy to take over the IP of the virtual host,
          * while this should be the responsibility of the physical host.
          */
-        protected override int MaxConcurrentRequests => Math.Max(base.MaxConcurrentRequests, AdvertiseOptions.Type != AdvertiseType.Never ? 2 : 0);
+        protected internal override int MaxConcurrentRequests => Math.Max(base.MaxConcurrentRequests, AdvertiseOptions.Type != AdvertiseType.Never ? 2 : 0);
 
         public LocalVirtualHostWatch(IVirtualMachine vm)
         {
@@ -125,7 +124,7 @@ namespace MadWizard.Desomnia.Network.Watch
             }
         }
 
-        protected override void HandleMagicPacket(INetworkCapture packet)
+        protected internal override void HandleMagicPacket(INetworkCapture packet)
         {
             if (!IsOnline) // ignore if VM is online
             {

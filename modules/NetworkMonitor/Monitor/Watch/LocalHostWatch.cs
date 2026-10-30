@@ -1,7 +1,6 @@
 using MadWizard.Desomnia.Network.Address;
 using MadWizard.Desomnia.Network.Capture;
 using MadWizard.Desomnia.Network.Configuration.Options;
-using MadWizard.Desomnia.Network.Filter;
 using MadWizard.Desomnia.Network.Naming;
 using MadWizard.Desomnia.Network.Naming.Options;
 using MadWizard.Desomnia.Network.Neighborhood;
@@ -16,7 +15,7 @@ using System.Net.Sockets;
 
 namespace MadWizard.Desomnia.Network.Watch
 {
-    public class LocalHostWatch : HostDemandWatch
+    public class LocalHostWatch : NetworkHostWatch
     {
         protected bool _handoffDone = false;
 
@@ -34,14 +33,14 @@ namespace MadWizard.Desomnia.Network.Watch
         public required Func<LocalHostWatch, SleepProxyRegistration> CreateSleepProxyRegistration { private get; init; }
         public required Func<SleepProxyRegistration, ushort, SleepProxyRegistrationMessageBurst> CreateMessageBurst { private get; init; }
 
-        private protected override bool ShouldStartRequest(INetworkCapture packet)
+        protected internal override bool MayStartRequest(INetworkCapture capture)
         {
-            if (base.ShouldStartRequest(packet))
+            if (!IsOnline || capture.IsIPUnicast) // if proxy is online, only consider unicast traffic
             {
-                return !IsOnline || packet.IsIPUnicast; // if proxy is online, only consider unicast traffic
+                return base.MayStartRequest(capture);
             }
 
-            return false;
+            return false; 
         }
 
         internal protected virtual async Task HandoffWatch()

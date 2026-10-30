@@ -11,6 +11,21 @@ namespace MadWizard.Desomnia.Configuration
         public TimeSpan?    TimeUnit { get; set; }
 
         public long         Amount  { get; set; }
+
+        /**
+         * The speed to report alongside a demand, or null where the threshold asked about an
+         * amount (or about packets, which have no size to average) – the token then says what was
+         * measured in the same terms the question was put in, and says nothing where it cannot.
+         */
+        public double? ToByteRate(long bytes, TimeSpan time)
+        {
+            if (this is { ByteUnit: not null, TimeUnit: not null } && time > TimeSpan.Zero)
+            {
+                return bytes / time.TotalSeconds;
+            }
+
+            return null;
+        }
     }
 
     public partial class IOThresholdConverter : TypeConverter

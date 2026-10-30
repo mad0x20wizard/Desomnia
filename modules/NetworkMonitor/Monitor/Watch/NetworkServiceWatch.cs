@@ -11,14 +11,12 @@ namespace MadWizard.Desomnia.Network.Watch
     {
         public NetworkService Service => service;
 
-        public required Lazy<IFilter> Filter { get; init; }
-
         public virtual bool ShouldHandoffToSleepProxy { get; set; } = true;
 
         public AdvertiseOptions     AdvertiseOptions    { get; init; }
         public KnockOptions?        KnockOptions        { get; init; }
 
-        public bool CanTriggerDemand(INetworkCapture trigger)
+        public override bool CanTriggerDemand(INetworkCapture trigger)
         {
             if (IsIdle && ((IEventSystem)this)[nameof(Demand)].HasHandlers)
             {
@@ -46,7 +44,7 @@ namespace MadWizard.Desomnia.Network.Watch
         {
             if (HadThresholdTraffic(interval, out long bytes))
             {
-                yield return new NetworkServiceUsage(Service, bytes) { Rate = ThresholdRate(interval, bytes) };
+                yield return new NetworkServiceUsage(Service, bytes) { Rate = Threshold?.ToByteRate(bytes, interval) };
             }
         }
     }

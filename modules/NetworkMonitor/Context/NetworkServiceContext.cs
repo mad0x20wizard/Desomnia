@@ -23,7 +23,15 @@ namespace MadWizard.Desomnia.Network.Context
             Scope = parent.BeginLifetimeScope(MatchingScopeLifetimeTags.NetworkServiceLifetimeScopeTag, builder =>
             {
                 RegisterService<NetworkService>(builder, info);
-                RegisterServiceWatch<NetworkServiceWatch>(builder, info);
+
+                if (info is WatchedHTTPServiceInfo)
+                {
+                    RegisterServiceWatch<HTTPServiceWatch>(builder, info);
+                }
+                else
+                {
+                    RegisterServiceWatch<NetworkServiceWatch>(builder, info);
+                }
 
                 RegisterFilters(builder, info);
             });

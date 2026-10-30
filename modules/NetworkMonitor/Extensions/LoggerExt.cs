@@ -12,7 +12,7 @@ namespace Microsoft.Extensions.Logging
 {
     public static class LoggerExt
     {
-        public static IDisposable? BeginRequestScope(this ILogger logger, HostDemandWatch watch, DemandRequest request)
+        public static IDisposable? BeginRequestScope(this ILogger logger, NetworkHostWatch watch, DemandRequest request)
         {
             var scope = new CompositeDisposable
             {
@@ -26,7 +26,7 @@ namespace Microsoft.Extensions.Logging
             if (logger.BeginHostScope(request.Host) is IDisposable dHost)
                 scope.Add(dHost);
 
-            object source = watch.DetermineSource(request.SourceAddress);
+            object source = (object?)request.SourceHost ?? request.SourceEndPoint;
             string sourceName = (source is NetworkHost host ? host.Name : source.ToString())!;
 
             if (logger.BeginScope(new Dictionary<string, object> { ["Source"] = source! }) is IDisposable dSource)
@@ -75,20 +75,20 @@ namespace Microsoft.Extensions.Logging
 
         public static async Task LogRequestError(this ILogger logger, DemandEvent @event, Exception ex)
         {
-            await logger.LogEvent(LogLevel.Error, $"Error processing {@event};", @event.Host, @event.TriggerPacket, @event.Service, ex);
+            await logger.LogEvent(LogLevel.Error, $"Error processing {@event};", @event.Host, @event.First(), @event.Service, ex);
         }
 
         internal static async Task LogWakeTimeout(this ILogger logger, DemandEvent @event, TimeSpan timeout)
         {
-            await logger.LogEvent(LogLevel.Warning, "Timeout at", @event.Host, @event.TriggerPacket, @event.Service, latency: timeout);
+            await logger.LogEvent(LogLevel.Warning, "Timeout at", @event.Host, @event.First(), @event.Service, latency: timeout);
         }
 
         public static async Task LogWake(this ILogger logger, DemandEvent @event, TimeSpan? latency)
         {
             if (latency is TimeSpan duration)
-                await logger.LogEvent(null, @event.ToMethod(), @event.Host, @event.TriggerPacket, @event.Service, latency: duration);
+                await logger.LogEvent(null, @event.ToMethod(), @event.Host, @event.First(), @event.Service, latency: duration);
             else
-                await logger.LogEvent(LogLevel.Warning, "Could not " + @event.ToMethod(), @event.Host, @event.TriggerPacket, @event.Service);
+                await logger.LogEvent(LogLevel.Warning, "Could not " + @event.ToMethod(), @event.Host, @event.First(), @event.Service);
         }
 
         public static async Task LogKnock(this ILogger logger, DemandEvent @event, TimeSpan latency)
@@ -215,7 +215,7 @@ namespace Microsoft.Extensions.Logging
     {
         public static string ToMethod(this DemandEvent @event)
         {
-            if (@event.TriggerPacket?.FindPacket<WakeOnLanPacket>() is not null)
+            if (@event.First().FindPacket<WakeOnLanPacket>() is not null)
                 return "Rerouted";
 
             return "Send";
@@ -228,7 +228,7 @@ namespace Microsoft.Extensions.Logging
 
         public static async Task<string> ToTrigger(this DemandEvent @event)
         {
-            return await ToTrigger(@event.Host.Network, @event.TriggerPacket);
+            return await ToTrigger(@event.Host.Network, @event.First());
         }
 
         public static async Task<string> ToTrigger(this NetworkSegment network, INetworkCapture packet)
@@ -261,7 +261,7 @@ namespace Microsoft.Extensions.Logging
 
         public static async Task<string> ToDescription(this DemandEvent @event)
         {
-            return $"{@event.Host.ToTarget()}, triggered by {await @event.Host.Network.ToTrigger(@event.TriggerPacket)}";
+            return $"{@event.Host.ToTarget()}, triggered by {await @event.Host.Network.ToTrigger(@event.First())}";
         }
     }
 }

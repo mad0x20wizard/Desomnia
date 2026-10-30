@@ -256,23 +256,20 @@ namespace MadWizard.Desomnia.Network.Context
 
             watch.Threshold = config.MinTraffic;
 
-            if (watch is HostDemandWatch demand)
+            if (auto.HasFlag(AutoDiscoveryType.Service))
             {
-                if (auto.HasFlag(AutoDiscoveryType.Service))
-                {
-                    demand.AwaitServices = true;
-                }
-
-                ((IEventSystem)watch)[nameof(HostDemandWatch.Usage)].AddAction(config.OnUsage);
-                ((IEventSystem)watch)[nameof(HostDemandWatch.Demand)].AddAction(config.OnDemand);
-                ((IEventSystem)watch)[nameof(HostDemandWatch.Idle)].AddAction(config.OnIdle);
-
-                ((IEventSystem)watch)[nameof(HostDemandWatch.Started)].AddAction(config.OnStart);
-                ((IEventSystem)watch)[nameof(HostDemandWatch.Suspended)].AddAction(config.OnSuspend);
-                ((IEventSystem)watch)[nameof(HostDemandWatch.Stopped)].AddAction(config.OnStop);
-
-                ((IEventSystem)watch)[nameof(HostDemandWatch.MagicPacket)].AddAction(config.OnMagicPacket);
+                watch.AwaitServices = true;
             }
+
+            ((IEventSystem)watch)[nameof(NetworkHostWatch.Usage)].AddAction(config.OnUsage);
+            ((IEventSystem)watch)[nameof(NetworkHostWatch.Demand)].AddAction(config.OnDemand);
+            ((IEventSystem)watch)[nameof(NetworkHostWatch.Idle)].AddAction(config.OnIdle);
+
+            ((IEventSystem)watch)[nameof(NetworkHostWatch.Started)].AddAction(config.OnStart);
+            ((IEventSystem)watch)[nameof(NetworkHostWatch.Suspended)].AddAction(config.OnSuspend);
+            ((IEventSystem)watch)[nameof(NetworkHostWatch.Stopped)].AddAction(config.OnStop);
+
+            ((IEventSystem)watch)[nameof(NetworkHostWatch.MagicPacket)].AddAction(config.OnMagicPacket);
         }
 
         IEnumerator<NetworkServiceContext> IEnumerable<NetworkServiceContext>.GetEnumerator() => _serviceContexts.GetEnumerator();

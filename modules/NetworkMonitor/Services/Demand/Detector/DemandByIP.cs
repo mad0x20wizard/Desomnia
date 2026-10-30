@@ -17,6 +17,8 @@ namespace MadWizard.Desomnia.Network.Demand.Detector
             {
                 if (ethernet.PayloadPacket is IPPacket ip)
                 {
+
+
                     switch (ip.PayloadPacket)
                     {
                         case TcpPacket tcp when !tcp.Reset:

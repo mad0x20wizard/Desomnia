@@ -76,7 +76,7 @@ namespace MadWizard.Desomnia.Network.Knocking
             }
         }
 
-        public async Task DoSinglePacketAuthorization(string methodName, IPAddress source, IPServiceEndPoint target, IPService knock, SharedSecret secret)
+        public async Task DoSinglePacketAuthorization(string methodName, IPEndPoint source, IPServiceEndPoint target, IPService knock, SharedSecret secret)
         {
             if (!Methods.TryGetValue(methodName, out var method))
                 throw new InvalidOperationException($"Unknown knock method '{methodName}'");
@@ -84,7 +84,7 @@ namespace MadWizard.Desomnia.Network.Knocking
             // LATER: replace passthorugh secret
             // LATER: resolve public IP
 
-            method.Knock(source, target, knock, secret);
+            method.Knock(source.Address, target, knock, secret);
         }
     }
 }

@@ -4,7 +4,6 @@ using MadWizard.Desomnia.Network.Address;
 using MadWizard.Desomnia.Network.Capture;
 using MadWizard.Desomnia.Network.Configuration.Options;
 using MadWizard.Desomnia.Network.Demand;
-using MadWizard.Desomnia.Network.Filter;
 using MadWizard.Desomnia.Network.Knocking;
 using MadWizard.Desomnia.Network.Reachability;
 using Microsoft.Extensions.Hosting;
@@ -16,12 +15,13 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Timers;
+
 using PingOptions = MadWizard.Desomnia.Network.Configuration.Options.PingOptions;
 using Timer = System.Timers.Timer;
 
 namespace MadWizard.Desomnia.Network.Watch
 {
-    public class RemoteHostWatch : HostDemandWatch
+    public class RemoteHostWatch : NetworkHostWatch
     {
         public required ReachabilityService Reachability { protected get; init; }
         public required ReachabilityCache ReachabilityCache { protected get; init; }
@@ -59,11 +59,11 @@ namespace MadWizard.Desomnia.Network.Watch
 
         public override bool IsOnline => this.HasBeenSeen(PingOptions.Timeout);
 
-        private protected override bool ShouldStartRequest(INetworkCapture capture)
+        protected internal override bool MayStartRequest(INetworkCapture capture)
         {
             if (!this.HasBeenWokenSince(WakeOptions.Timeout))
             {
-                return base.ShouldStartRequest(capture);
+                return base.MayStartRequest(capture);
             }
 
             return false;
@@ -126,7 +126,7 @@ namespace MadWizard.Desomnia.Network.Watch
             }
         }
 
-        protected override void HandleMagicPacket(INetworkCapture packet)
+        protected internal override void HandleMagicPacket(INetworkCapture packet)
         {
             if (packet.IsUnMagicPacket())
             {
@@ -186,7 +186,7 @@ namespace MadWizard.Desomnia.Network.Watch
 
         #region Waking
         [ActionHandler("wake")]
-        public virtual async Task Wake(DemandEvent @event)
+        public virtual async Task Wake(DemandEvent @event, CancellationToken token)
         {
             using var scope = Logger.BeginHostScope(Host);
 
@@ -316,8 +316,8 @@ namespace MadWizard.Desomnia.Network.Watch
             if (this[@event.Service] is not NetworkServiceWatch watch || watch.KnockOptions is not KnockOptions options)
                 { Logger.LogWarning($"Cannot knock at '{Host.Name}', because no NetworkService / KnockOptions is available."); return; }
 
-            if (@event.SourceAddress is not IPAddress source)
-                { Logger.LogWarning($"Cannot knock at '{Host.Name}', because no source IP is available."); return; }
+            if (@event.SourceEndPoint is not IPEndPoint source)
+                { Logger.LogWarning($"Cannot knock at '{Host.Name}', because no source IP endpoint is available."); return; }
             if (@event.TargetEndPoint is not IPServiceEndPoint target)
                 { Logger.LogWarning($"Cannot knock at '{Host.Name}', because no target IP service endpoint is available."); return; }
 
@@ -342,7 +342,7 @@ namespace MadWizard.Desomnia.Network.Watch
             }
         }
 
-        protected internal virtual async Task<bool> KnockUp(IPAddress source, IPServiceEndPoint target, KnockOptions options)
+        protected internal virtual async Task<bool> KnockUp(IPEndPoint source, IPServiceEndPoint target, KnockOptions options)
         {
             if (ReachabilityCache.Read(target, options.Delay) == true)
             {

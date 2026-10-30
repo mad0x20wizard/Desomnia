@@ -22,7 +22,7 @@ namespace MadWizard.Desomnia.Network.Naming.Resolver
 
                 // Not every host is actively watched, and only watched hosts carry the
                 // advertise information we need in order to answer on their behalf.
-                if (ResolveHost(question) is NetworkHost host && Monitor[host] is HostDemandWatch watch)
+                if (ResolveHost(question) is NetworkHost host && Monitor[host] is NetworkHostWatch watch)
                 {
                     if (watch.AdvertiseOptions.Type.HasFlag(AdvertiseType.Host)) // should we answer for this host?
                         foreach (IPAddress ip in host.IPAddresses)

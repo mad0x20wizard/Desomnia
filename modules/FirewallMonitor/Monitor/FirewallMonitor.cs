@@ -23,7 +23,7 @@ namespace MadWizard.Desomnia.Firewall
 
             // Compile the entire snapshot before installing anything.
             var policies = Monitor.TakeSnapshot()
-                .OfType<HostDemandWatch>()
+                .OfType<NetworkHostWatch>()
                 .Where(w => w.Host is LocalHost) // LocalVirtualHostWatch also derives from LocalHostWatch.
                 .Select(w => (w.Host, Rules: w.TakeSnapshot().OfType<NetworkServiceWatch>()
                     .Where(s => w.Host[s.Service].HasFlags(ServiceFlags.Static))

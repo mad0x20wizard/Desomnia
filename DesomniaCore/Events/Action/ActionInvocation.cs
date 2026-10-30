@@ -2,7 +2,7 @@
 
 namespace MadWizard.Desomnia.Events
 {
-    internal readonly struct ActionInvocation(EventMetaObject actor, MethodInfo method, object?[] parameters)
+    internal readonly struct ActionInvocation(EventMetaObject actor, MethodInfo method, object?[] parameters, CancellationToken cancellationToken)
     {
         internal EventMetaObject Actor { get; init; } = actor;
 
@@ -10,16 +10,31 @@ namespace MadWizard.Desomnia.Events
 
         internal object?[] Parameters { get; init; } = parameters;
 
-        public Task InvokeAsync()
+        public async Task InvokeAsync()
         {
-            if (Method.Invoke(Actor, Parameters) is Task task)
+            try
             {
-                return task;
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (Method.Invoke(Actor, Parameters) is Task task)
+                {
+                    await task;
+                }
             }
-            else
+            catch (Exception exception) when (IsLifetimeCancellation(exception))
             {
-                return Task.CompletedTask;
+                // Disposing the executing actor is normal completion, not an action error.
             }
+        }
+
+        private bool IsLifetimeCancellation(Exception exception)
+        {
+            if (exception is TargetInvocationException { InnerException: Exception inner })
+                exception = inner;
+
+            return exception is OperationCanceledException cancelled
+                && cancellationToken.IsCancellationRequested
+                && cancelled.CancellationToken == cancellationToken;
         }
     }
 }

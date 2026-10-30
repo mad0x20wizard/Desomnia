@@ -1,9 +1,11 @@
-﻿using MadWizard.Desomnia.Network.Neighborhood;
+﻿using MadWizard.Desomnia.Network;
+using MadWizard.Desomnia.Network.Context;
+using MadWizard.Desomnia.Network.Neighborhood;
 using Nito.Disposables.Internals;
 using System.Net;
 using System.Net.NetworkInformation;
 
-namespace MadWizard.Desomnia.Network.Context
+namespace MadWizard.Desomnia.Network
 {
     internal static class NetworkContextLookup
     {
@@ -19,7 +21,7 @@ namespace MadWizard.Desomnia.Network.Context
 
         extension (NetworkHostContext context)
         {
-            internal NetworkServiceContext? FindServiceContextBy(IPService service) => context.FirstOrDefault(ctx => ctx.Service == service);
+            internal NetworkServiceContext? FindServiceContextBy(IPService service) => context.FirstOrDefault(ctx => ctx.Service.Contains(service));
         }
     }
 }

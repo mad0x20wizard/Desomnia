@@ -1,5 +1,4 @@
 using MadWizard.Desomnia.Network.Capture;
-using PacketDotNet;
 using System.Threading.Channels;
 
 namespace MadWizard.Desomnia.Network.Demand
@@ -11,20 +10,25 @@ namespace MadWizard.Desomnia.Network.Demand
 
         public async IAsyncEnumerable<INetworkCapture> ReadPackets(TimeSpan timeout)
         {
-            var cts = new CancellationTokenSource(timeout);
+            using var cts = new CancellationTokenSource(timeout);
 
             while (await DequeuePacket(cts.Token) is INetworkCapture packet)
             {
                 OutgoingQueue.Enqueue(packet);
+                // Include an already queued transport trigger when evaluating an ARP/NDP request.
+                while (IncomingQueue.Reader.TryRead(out var pending))
+                    OutgoingQueue.Enqueue(pending);
 
                 yield return packet;
             }
         }
 
-        public void EnqueuePacket(INetworkCapture packet)
+        public virtual bool EnqueuePacket(INetworkCapture packet)
         {
-            IncomingQueue.Writer.TryWrite(packet);
+            return IncomingQueue.Writer.TryWrite(packet);
         }
+
+        internal void Complete() => IncomingQueue.Writer.TryComplete();
 
         private async Task<INetworkCapture?> DequeuePacket(CancellationToken token)
         {
@@ -35,6 +39,10 @@ namespace MadWizard.Desomnia.Network.Demand
                 return packet;
             }
             catch (OperationCanceledException)
+            {
+                return null;
+            }
+            catch (ChannelClosedException)
             {
                 return null;
             }

@@ -4,7 +4,7 @@ namespace MadWizard.Desomnia.Network.Capture
 {
     /// <summary>
     /// Stateless factory for capture-derived filter contexts. The selected host or service
-    /// scope supplies the implementation; a DemandRequest resolves it through its own scope.
+    /// watch supplies the implementation; requests remain owned by their host watch.
     /// </summary>
     /// <remarks>
     /// Each call creates a fresh evaluation snapshot with the most specialized context

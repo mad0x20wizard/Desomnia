@@ -41,6 +41,29 @@ namespace MadWizard.Desomnia.Network.Capture
             }
         }
 
+        /// <summary>
+        /// Does this capture mark the end of a DemandRequest?
+        /// If we receive this packet initially, we won't event have to start a DemandRequest
+        /// and can shortcut to a DemandEvent.
+        /// </summary>
+        bool            IsTerminal
+        {
+            get
+            {
+                // UDP
+                if (HasPacket<UdpPacket>())
+                    return true;
+
+                // ICMP
+                if (HasPacket<IcmpV4Packet>())
+                    return true;
+                if (HasPacket<IcmpV6Packet>() && !HasPacket<NdpPacket>())
+                    return true;
+
+                return false;
+            }
+        }
+
         #region Packet access
         /// <summary>
         /// Find a decoded layer of the logical packet. Reassembled captures materialize and
@@ -67,6 +90,8 @@ namespace MadWizard.Desomnia.Network.Capture
     {
         extension(INetworkCapture capture)
         {
+            public bool HasBothIPEndPoints => capture.SourceEndPoint is not null && capture.TargetEndPoint is not null;
+
             public IPAddress? SourceAddress => capture.SourceEndPoint?.Address;
             public IPAddress? TargetAddress => capture.TargetEndPoint?.Address;
         }

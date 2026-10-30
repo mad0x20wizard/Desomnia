@@ -52,8 +52,8 @@ namespace MadWizard.Desomnia.Network.Naming.Resolver
         }
 
         /// <summary>The transport services that watched hosts have asked us to advertise on their behalf.</summary>
-        private IEnumerable<(HostDemandWatch watch, NetworkService service)> AdvertisedServices =>
-            from    watch           in Monitor.OfType<HostDemandWatch>()
+        private IEnumerable<(NetworkHostWatch watch, NetworkService service)> AdvertisedServices =>
+            from    watch           in Monitor.OfType<NetworkHostWatch>()
             from    serviceWatch    in watch
 
             where   serviceWatch.AdvertiseOptions.Type.HasFlag(AdvertiseType.Service) // should we advertise this service?

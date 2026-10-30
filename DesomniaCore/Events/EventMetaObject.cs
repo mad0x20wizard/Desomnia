@@ -57,6 +57,24 @@ namespace MadWizard.Desomnia.Events
         private readonly Dictionary<string, EventTypeBase> _events = [];
         private readonly Lock _eventsLock = new();
 
+        private CancellationTokenSource? _actionCancellation;
+
+        /// <summary>Opt-in action cancellation belongs to the executing actor, even
+        /// when the event originated on a child or another object.</summary>
+        internal CancellationToken ActionCancellationToken
+        {
+            get
+            {
+                lock (_eventsLock)
+                {
+                    if (IsEngineDisposed)
+                        return new CancellationToken(canceled: true);
+
+                    return (_actionCancellation ??= new()).Token;
+                }
+            }
+        }
+
         private readonly List<EventMetaObject> _parents = [];
         private readonly Lock _parentsLock = new();
 
@@ -690,17 +708,33 @@ namespace MadWizard.Desomnia.Events
 
         public virtual void Dispose()
         {
-            IsEngineDisposed = true;                          // arming refused from here on — a trigger
-                                                              // racing the sweep cannot revive a pending
+            CancellationTokenSource? actionCancellation;
             EventTypeBase[] types;
             lock (_eventsLock)
+            {
+                if (IsEngineDisposed)
+                    return;
+
+                IsEngineDisposed = true;                      // refuse arming and new live action tokens
+                actionCancellation = _actionCancellation;
                 types = [.. _events.Values];
+            }
 
-            foreach (var type in types)
-                (type as EventType)?.CancelActions();
+            try
+            {
+                // Callbacks may re-enter the event system; never cancel under its lock.
+                actionCancellation?.Cancel();
+            }
+            finally
+            {
+                actionCancellation?.Dispose();
 
-            foreach (var parent in Parents)                   // disposal backstop: no dead node stays
-                DetachParent(parent);                         // in the tree (idempotent)
+                foreach (var type in types)
+                    (type as EventType)?.CancelActions();
+
+                foreach (var parent in Parents)               // disposal backstop: no dead node stays
+                    DetachParent(parent);                     // in the tree (idempotent)
+            }
         }
 
         #region Per-type reflection metadata

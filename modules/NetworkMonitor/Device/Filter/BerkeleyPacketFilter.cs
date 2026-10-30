@@ -398,7 +398,7 @@ namespace MadWizard.Desomnia.Network.Device.Filter
 
                 if (group.Key is not null)
                 {
-                    if (Monitor?.Value[group.Key] is not HostDemandWatch watch)
+                    if (Monitor?.Value[group.Key] is not NetworkHostWatch watch)
                         continue;
 
                     // A placeholder host awaits the registration of its services (via the Sleep Proxy

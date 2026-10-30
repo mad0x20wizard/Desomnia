@@ -112,11 +112,12 @@ namespace MadWizard.Desomnia.Network.Context
 
             ctx.Scope.CurrentScopeEnding += (sender, args) =>
             {
-                Host.RemoveService(ctx.Service);
-
-                Logger.LogHostServiceRemoved(Host, ctx.Service);
-
                 Watch?.StopTracking(ctx.Watch);
+
+                if (Host.RemoveService(ctx.Service))
+                {
+                    Logger.LogHostServiceRemoved(Host, ctx.Service);
+                }
 
                 _serviceContexts.Remove(ctx);
             };
