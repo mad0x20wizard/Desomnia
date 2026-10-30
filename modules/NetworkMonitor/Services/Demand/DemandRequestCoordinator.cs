@@ -43,16 +43,7 @@ namespace MadWizard.Desomnia.Network.Demand
 
                 // enqueue packets to an existing DemandRequest
                 case FlowDirection.Inbound when FindMatchingRequest(capture) is DemandRequest ongoing:
-                    if (capture.FindPacket<TcpPacket>() is { Synchronize: true } tcp
-                        && ongoing.InitialSequence is uint initial && initial != tcp.SequenceNumber)
-                    {
-                        Logger.LogWarning("Ignoring SYN with sequence {Sequence}; {Request} already tracks {Source} -> {Target} from sequence {Initial}",
-                            tcp.SequenceNumber, ongoing, ongoing.SourceEndPoint, ongoing.TargetEndPoint, initial);
-                    }
-                    else
-                    {
-                        ongoing.EnqueuePacket(capture);
-                    }
+                    ongoing.EnqueuePacket(capture);
                     break;
 
                 // optionally start a new DemandRequst
@@ -84,6 +75,16 @@ namespace MadWizard.Desomnia.Network.Demand
             // Prefer an established identity over a provisional address-resolution request.
             var ongoing = _ongoingRequests.FirstOrDefault(request => !request.IsProvisional && request.Matches(capture))
                 ?? _ongoingRequests.FirstOrDefault(request => request.IsProvisional && request.Matches(capture));
+
+            if (capture.FindPacket<TcpPacket>() is { Synchronize: true } tcp
+                && ongoing?.InitialSequence is uint initial && initial != tcp.SequenceNumber)
+            {
+                Logger.LogWarning("Ignoring SYN with sequence {Sequence}; {Request} already tracks {Source} -> {Target} from sequence {Initial}",
+                    tcp.SequenceNumber, ongoing, ongoing.SourceEndPoint, ongoing.TargetEndPoint, initial);
+
+                return null;
+            }
+
 
             return ongoing;
         }
@@ -199,7 +200,7 @@ namespace MadWizard.Desomnia.Network.Demand
                         {
                             request.Complete();
 
-                            await ReportDemand(new(request) { CanBeForwarded = forward });
+                            await ReportDemand(request, forward);
 
                             request.Result ??= DemandResult.Valid;
                         }
@@ -261,11 +262,14 @@ namespace MadWizard.Desomnia.Network.Demand
             }
         }
 
-        internal Task ReportDemand(DemandEvent demand)
+        internal Task ReportDemand(DemandRequest request, bool forward)
         {
-            Watch.ReportNetworkTraffic(CreateContext(demand.ToArray(), FlowDirection.Inbound));
+            Watch.ReportNetworkTraffic(CreateContext(request.ToArray(), FlowDirection.Inbound));
 
-            return Watch.TriggerDemandAsync(demand);
+            return Watch.TriggerDemandAsync(new(request)
+            {
+                CanBeForwarded = forward
+            });
         }
 
         private void EndRequest(DemandRequest request)
