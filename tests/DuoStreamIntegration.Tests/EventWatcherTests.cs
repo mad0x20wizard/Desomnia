@@ -92,6 +92,9 @@ public sealed class EventWatcherTests
         Assert.Same(instance, (await run.Next()).Instance);
         Assert.Equal(3, watcher.DeliveredRecords.Count);
         Assert.All(watcher.DeliveredRecords, record => Assert.True(record.Disposed));
+        var refresh = await run.Next();
+        Assert.Null(refresh.Instance);
+        Assert.Null(refresh.IsRunning);
         Assert.False(run.TryRead(out _));
     }
 
@@ -107,9 +110,11 @@ public sealed class EventWatcherTests
         watcher.Publish(DuoEventID.InstanceStarted, "Unknown");
         watcher.Publish(DuoEventID.InstanceStarted, instance.Name);
 
+        var refresh = await run.Next();
+        Assert.Null(refresh.Instance);
+        Assert.Null(refresh.IsRunning);
         Assert.True((await run.Next()).IsRunning);
-        Assert.Equal(2, logger.Errors.Count);
-        Assert.Contains(error, logger.Errors);
+        Assert.Same(error, Assert.Single(logger.Errors));
     }
 
     [Fact]

@@ -338,7 +338,7 @@ namespace MadWizard.Desomnia.Firewall.Tests
             public override IEnumerable<IPAddress> IPAddresses => [Target];
         }
 
-        private sealed class TestWatch : HostDemandWatch { public override bool IsOnline => true; }
+        private sealed class TestWatch : NetworkHostWatch { public override bool IsOnline => true; }
 
         private static TestWatch CreateWatch(NetworkHost host) => new()
         {

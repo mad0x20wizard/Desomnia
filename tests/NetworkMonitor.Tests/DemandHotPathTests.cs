@@ -25,9 +25,9 @@ namespace MadWizard.Desomnia.Network.Tests
         private static readonly IPAddress SourceIP = IPAddress.Parse("192.0.2.10");
         private static readonly IPAddress TargetIP = IPAddress.Parse("192.0.2.20");
 
-        private sealed class TestHostWatch : NetworkHostWatch { }
+        private sealed class TestHostWatch : NetworkHostWatch { public override bool IsOnline => true; }
 
-        private sealed class TestDemandWatch : HostDemandWatch
+        private sealed class TestDemandWatch : NetworkHostWatch
         {
             public bool Online { get; init; } = true;
 
@@ -38,11 +38,20 @@ namespace MadWizard.Desomnia.Network.Tests
         {
             public override bool IsOnline => false;
             public int DemandEvaluations { get; private set; }
-            private protected override bool ShouldStartRequest(INetworkCapture capture)
+            protected internal override bool MayStartRequest(INetworkCapture capture)
             {
                 DemandEvaluations++;
                 return false;
             }
+        }
+
+        private static void RegisterCoordinator(ContainerBuilder builder)
+        {
+            builder.Register((context, parameters) => new DemandRequestCoordinator
+            {
+                Scope = context.Resolve<ILifetimeScope>(), Watch = parameters.TypedAs<NetworkHostWatch>(),
+                Logger = NullLogger<DemandRequestCoordinator>.Instance, AddressMapping = null!
+            });
         }
 
         private static NetworkSegment CreateNetwork() => new()
@@ -143,11 +152,14 @@ namespace MadWizard.Desomnia.Network.Tests
             var hostWatch = new TestHostWatch
             {
                 Host = host,
-                Logger = NullLogger<NetworkHostWatch>.Instance
+                Logger = NullLogger<NetworkHostWatch>.Instance,
+                Scope = null!, Device = null!, Network = network,
+                AdvertiseOptions = default, HandoffOptions = default, DemandOptions = default,
+                Parser = new DefaultFilterContextParser(), Filter = new(() => new RuleFilter([]))
             };
             var serviceWatch = new NetworkServiceWatch(
                 new NetworkService("SMB", new(IPProtocol.TCP, 445)))
-                { Filter = new(() => new RuleFilter([])) };
+                { Filter = new(() => new RuleFilter([])), Parser = new DefaultFilterContextParser() };
             var monitor = new NetworkMonitor
             {
                 Logger = NullLogger<NetworkMonitor>.Instance,
@@ -184,17 +196,20 @@ namespace MadWizard.Desomnia.Network.Tests
             var host = new NetworkHost("target") { Network = network };
             bool filterWasResolved = false;
 
-            var watch = new TestDemandWatch
+            var builder = new ContainerBuilder();
+            RegisterCoordinator(builder);
+            using var root = builder.Build();
+            using var watch = new TestDemandWatch
             {
                 Host = host,
                 Online = online,
                 Logger = NullLogger<NetworkHostWatch>.Instance,
-                Scope = null!,
+                Scope = root,
                 Device = null!,
                 Network = network,
                 AdvertiseOptions = default,
                 HandoffOptions = default,
-                DemandOptions = new DemandOptions { Source = DemandSource.IP, Parallel = 1 },
+                DemandOptions = new DemandOptions { Parallel = 1 },
                 Filter = new Lazy<IFilter>(() =>
                 {
                     filterWasResolved = true;
@@ -209,7 +224,8 @@ namespace MadWizard.Desomnia.Network.Tests
 
             var summary = new EthernetCapture(CreateTCPPacket(synchronize: false, [1, 2, 3, 4]));
 
-            Assert.Null(watch.Evaluate(summary));
+            watch.Coordinator.Process(summary, FlowDirection.Inbound);
+            Assert.False(watch.HasOngoingRequests);
             Assert.True(filterWasResolved);
 
             var tokens = watch.Inspect(TimeSpan.FromSeconds(1));
@@ -230,6 +246,9 @@ namespace MadWizard.Desomnia.Network.Tests
         public void OutboundTrafficOnlyCountsForSourceAndDemandRoutesToDestination(bool destinationWatched)
         {
             var network = CreateNetwork();
+            var builder = new ContainerBuilder();
+            RegisterCoordinator(builder);
+            using var root = builder.Build();
             RoutingWatch Watch(string name, IPAddress address, PhysicalAddress mac)
             {
                 var host = new NetworkHost(name) { Network = network, PhysicalAddress = mac };
@@ -237,7 +256,7 @@ namespace MadWizard.Desomnia.Network.Tests
                 network.AddHost(host);
                 return new RoutingWatch
                 {
-                    Host = host, Network = network, Device = null!, Scope = null!,
+                    Host = host, Network = network, Device = null!, Scope = root,
                     Logger = NullLogger<NetworkHostWatch>.Instance,
                     AdvertiseOptions = default, HandoffOptions = default, DemandOptions = default,
                     Parser = new DefaultFilterContextParser(),
@@ -259,8 +278,7 @@ namespace MadWizard.Desomnia.Network.Tests
             INetworkService service = new DemandService
             {
                 Logger = NullLogger<DemandService>.Instance, Device = null!, Monitor = monitor,
-                Network = network, AddressMapping = null!, Detectors = [new DemandByIP { Network = network }],
-                Parser = new DefaultFilterContextParser()
+                Network = network, Detectors = [new DemandByIP { Network = network }]
             };
 
             service.ProcessCapture(new EthernetCapture(CreateTCPPacket(synchronize: true, [1, 2, 3, 4])));
@@ -277,7 +295,7 @@ namespace MadWizard.Desomnia.Network.Tests
         {
             var watch = new NetworkServiceWatch(
                 new NetworkService("SMB", new(IPProtocol.TCP, 445)))
-                { Filter = new(() => new RuleFilter([])) };
+                { Filter = new(() => new RuleFilter([])), Parser = new DefaultFilterContextParser() };
             var trigger = new EthernetCapture(CreateTCPPacket(synchronize: true, []));
 
             watch.Usage += _ => Task.CompletedTask;
@@ -300,19 +318,28 @@ namespace MadWizard.Desomnia.Network.Tests
             var builder = new ContainerBuilder();
             builder.RegisterInstance(host);
             builder.RegisterInstance<IFilterContextParser>(parser);
-            builder.RegisterType<DemandRequest>();
+            DemandRequest? request = null;
+            builder.RegisterType<DemandRequest>().OnActivated(args => request = args.Instance);
+            RegisterCoordinator(builder);
             using var root = builder.Build();
             var watch = new TestDemandWatch
             {
                 Host = host, Network = network, Device = null!, Scope = root,
                 Logger = NullLogger<NetworkHostWatch>.Instance,
                 AdvertiseOptions = default, HandoffOptions = default,
-                DemandOptions = new() { Source = DemandSource.IP, Parallel = 1 },
+                DemandOptions = new() { Parallel = 1, Timeout = TimeSpan.FromSeconds(30) },
                 Parser = parser, Filter = new(() => new RuleFilter([]))
             };
+            var service = new NetworkServiceWatch(new NetworkService("HTTP", new(IPProtocol.TCP, 445)))
+            {
+                Parser = parser, Filter = new(() => new RuleFilter([]))
+            };
+            service.Demand += _ => Task.CompletedTask;
+            host.AddService(service.Service);
+            watch.StartTracking(service);
             var capture = new EthernetCapture(CreateTCPPacket(synchronize,
                 Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nHost: test\r\n")));
-            var request = watch.Evaluate(capture);
+            watch.Coordinator.Process(capture, FlowDirection.Inbound);
             if (synchronize)
             {
                 Assert.NotNull(request);

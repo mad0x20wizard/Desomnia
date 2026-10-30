@@ -231,7 +231,7 @@ namespace MadWizard.Desomnia.Tests
             var file = CreateMigrator(latest: 2, a).Read(xml);
 
             Assert.Equal([2u], a.Calls.Select(call => call.Version));
-            Assert.Contains("Migrating the configuration from version 1 -> 2...", _log.At(LogLevel.Warning));
+            Assert.Contains("Configuration needs migration from version 1 -> 2...", _log.At(LogLevel.Warning));
 
             // stamped as the root element's attribute - no header is invented for it
             Assert.Equal("2", Version(file.Root.Document!));
@@ -449,7 +449,7 @@ namespace MadWizard.Desomnia.Tests
         #region Logging
 
         [Fact]
-        internal void Logging_OneWarningPerStep_ThenTheNotesAtTheirLevels()
+        internal void Logging_OneMigrationWarning_ThenInformationPerStepAndNotesAtTheirLevels()
         {
             var a = new ModuleA
             {
@@ -472,9 +472,10 @@ namespace MadWizard.Desomnia.Tests
 
             Assert.Equal(
             [
-                (LogLevel.Warning, "Migrating the configuration from version 1 -> 2..."),
+                (LogLevel.Warning, "Configuration needs migration from version 1 -> 3..."),
+                (LogLevel.Information, "Migrating the configuration to version 2:"),
                 (LogLevel.Information, "/SystemMonitor -> info note"),
-                (LogLevel.Warning, "Migrating the configuration from version 2 -> 3..."),
+                (LogLevel.Information, "Migrating the configuration to version 3:"),
                 (LogLevel.Warning, "/SystemMonitor -> warn note"),
             ], _log.Entries.Select(entry => (entry.Level, entry.Message)));
         }
@@ -1062,7 +1063,7 @@ namespace MadWizard.Desomnia.Tests
 
             Assert.Equal("3", Version(file.Root.Document!)); // in memory: all the way
             Assert.Single(_log.At(LogLevel.Warning), "Failed to write the migrated configuration file; continuing in memory only."); // only step 2 tried
-            Assert.Equal(2, _log.At(LogLevel.Warning).Count(m => m.StartsWith("Migrating the configuration from version"))); // both steps ran
+            Assert.Equal(2, _log.At(LogLevel.Information).Count(m => m.StartsWith("Migrating the configuration to version"))); // both steps ran
         }
 
         [Fact]
@@ -1265,7 +1266,7 @@ namespace MadWizard.Desomnia.Tests
 
             // one file text, one migration, one set of log lines
             Assert.Single(_log.At(LogLevel.Warning));
-            Assert.Single(_log.At(LogLevel.Information));
+            Assert.Equal(new[] { "Migrating the configuration to version 2:", "/SystemMonitor/NetworkMonitor[@name='Ethernet']/@watchUDPPort -> renamed to @watchPort" }, _log.At(LogLevel.Information));
 
             // passthrough: the root attributes are the data the strict binder sees
             var config = StrictConfigurationBinder.Get<SystemMonitorConfig>(content, o => o.BindNonPublicProperties = true);
@@ -1339,7 +1340,7 @@ namespace MadWizard.Desomnia.Tests
             Assert.Equal(2, a.Calls.Count);
             Assert.Equal("2", Version(again.Root.Document!));
             Assert.Equal(written, File.ReadAllText(_path));
-            Assert.Equal(2, _log.Messages.Count(message => message.StartsWith("Migrating the configuration from version 1")));
+            Assert.Equal(2, _log.Messages.Count(message => message == "Configuration needs migration from version 1 -> 2..."));
             Assert.True(migrator.IsOwnWrite(written));
         }
 
@@ -1441,7 +1442,7 @@ namespace MadWizard.Desomnia.Tests
             Assert.Contains(warnings, message => message.Contains("stays at version 1"));
 
             Assert.Equal(FIXTURE_V1, File.ReadAllText(_path)); // a warned step is not written
-            Assert.Empty(_log.At(LogLevel.Information));
+            Assert.Equal("Migrating the configuration to version 2:", Assert.Single(_log.At(LogLevel.Information)));
         }
 
         [Fact]

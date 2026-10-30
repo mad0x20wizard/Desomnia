@@ -44,7 +44,7 @@ public sealed class SunshineListenerAdapterTests
                 var listener = new TestListener(service)
                 {
                     Logger = NullLogger<SunshineListener>.Instance, Firewall = null!,
-                    Filter = new(() => throw new InvalidOperationException("This test must not evaluate packet filters."))
+                    Filter = new(() => throw new InvalidOperationException("This test must not evaluate packet filters.")), Parser = null!
                 };
                 created.Add(listener);
                 return listener;

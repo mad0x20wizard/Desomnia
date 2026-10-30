@@ -132,8 +132,8 @@ namespace MadWizard.Desomnia.Tests.Parity
         [Fact]
         public async Task MultiOwnerReTriggerRestampsSourceAndAccumulatesContext()
         {
-            // HostDemandWatch.ReportDemand re-triggers the identical Event object on a
-            // second owner (HostDemandWatch.cs:217-221) — this must stay legal.
+            // NetworkHostWatch.ReportDemand re-triggers the identical Event object on a
+            // second owner (NetworkHostWatch.cs:217-221) — this must stay legal.
             var first = new ContextActor { Payload = "from-first" };
             var second = new ContextActor { Payload = "from-second" };
             first.AddEventHandler("Alpha", _ => Task.CompletedTask);

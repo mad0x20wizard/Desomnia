@@ -1,3 +1,4 @@
+using Autofac;
 using MadWizard.Desomnia.Network.Capture;
 using MadWizard.Desomnia.Network.Configuration.Options;
 using MadWizard.Desomnia.Network.Demand;
@@ -26,15 +27,20 @@ namespace MadWizard.Desomnia.Network.Tests
         private static readonly PhysicalAddress WatchedMAC = PhysicalAddress.Parse("AABBCCDDEEFF");
         private static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
 
-        private sealed class TestWatch : HostDemandWatch
+        private sealed class TestWatch : NetworkHostWatch
         {
             public override bool IsOnline => true;
 
-            public void Report(DemandEvent @event) => ReportNetworkTraffic(@event);
             public void Forward(IEnumerable<INetworkCapture> captures) => ForwardPackets(captures);
 
             public void ReportNetworkTraffic(INetworkCapture capture, FlowDirection direction)
-                => ReportNetworkTraffic(Context(capture, direction));
+                => Coordinator.Process(capture, direction);
+
+            public override void Dispose()
+            {
+                base.Dispose();
+                Scope.Dispose();
+            }
         }
 
         private sealed class PayloadFilterRule : FilterRule<IIPServicePayloadFilterContext>
@@ -58,11 +64,18 @@ namespace MadWizard.Desomnia.Network.Tests
                 Ranges = null!
             };
 
+            var builder = new ContainerBuilder();
+            builder.Register((context, parameters) => new DemandRequestCoordinator
+            {
+                Scope = context.Resolve<ILifetimeScope>(), Watch = parameters.TypedAs<NetworkHostWatch>(),
+                Logger = NullLogger<DemandRequestCoordinator>.Instance, AddressMapping = null!
+            });
+
             return new TestWatch
             {
                 Host = new NetworkHost("jindujun") { Network = network },
                 Logger = NullLogger<NetworkHostWatch>.Instance,
-                Scope = null!,
+                Scope = builder.Build(),
                 Device = device,
                 Network = network,
                 AdvertiseOptions = default,
@@ -83,7 +96,7 @@ namespace MadWizard.Desomnia.Network.Tests
             using var device = new NetworkDevice(NullLogger<NetworkDevice>.Instance,
                 new FakeNetworkInterface("test") { PhysicalAddress = proxyMac },
                 DispatchProxy.Create<ILiveDevice, ReconfigurationLifecycleTests.NativeDevice>()) { Filters = [sent] };
-            var watch = CreateWatch(device);
+            using var watch = CreateWatch(device);
             watch.Host.PhysicalAddress = WatchedMAC;
             var data = IPReassemblyTests.Datagram();
             var first = IPReassemblyTests.Fragment(ipv6, data, 0, 16, true);
@@ -127,7 +140,8 @@ namespace MadWizard.Desomnia.Network.Tests
         {
             var service = new NetworkServiceWatch(new NetworkService("SMB", new(protocol, 445)))
             {
-                Filter = new Lazy<IFilter>(() => new RuleFilter(watch.Filter.Value.Rules.Concat(rules).ToArray()))
+                Filter = new Lazy<IFilter>(() => new RuleFilter(watch.Filter.Value.Rules.Concat(rules).ToArray())),
+                Parser = new DefaultFilterContextParser()
             };
             watch.Host.AddService(service.Service);
             watch.StartTracking(service, adopt: false);
@@ -162,7 +176,7 @@ namespace MadWizard.Desomnia.Network.Tests
         [InlineData(FlowDirection.Outbound, IPProtocol.UDP)]
         public void ServiceTraffic_UsesItsPortAndPeerRulesInBothDirections(FlowDirection direction, IPProtocol protocol)
         {
-            var watch = CreateWatch(new StaticHostFilterRule { Type = FilterRuleType.MustNot, Addresses = [WatchedIP] });
+            using var watch = CreateWatch(new StaticHostFilterRule { Type = FilterRuleType.MustNot, Addresses = [WatchedIP] });
 
             IEnumerable<HostFilterRule> hostRules = [new StaticHostFilterRule { Type = FilterRuleType.Must, Addresses = [PeerIP] }];
 
@@ -188,7 +202,7 @@ namespace MadWizard.Desomnia.Network.Tests
         [InlineData(FlowDirection.Outbound, true)]
         public void SMBClientKeepalive_DoesNotCountAsWatchedHostOrServiceUsage(FlowDirection direction, bool ipv6)
         {
-            var watch = CreateWatch();
+            using var watch = CreateWatch();
             var service = AddService(watch, IPProtocol.TCP);
 
             // jindujun:50000 <-> DRAGON:445 never involves jindujun's service port.
@@ -208,7 +222,7 @@ namespace MadWizard.Desomnia.Network.Tests
         public void ServiceSelectionRejectsUnwatchedPortsAndInheritsHostVetoes(FlowDirection direction)
         {
             var blocked = IPAddress.Parse("192.0.2.30");
-            var watch = CreateWatch(
+            using var watch = CreateWatch(
                 new StaticHostRangeFilterRule { Type = FilterRuleType.Must, Range = IPAddressRange.Parse("192.0.2.0/24") },
                 new StaticHostFilterRule { Type = FilterRuleType.MustNot, Addresses = [blocked] });
             var service = AddService(watch, IPProtocol.TCP);
@@ -235,13 +249,13 @@ namespace MadWizard.Desomnia.Network.Tests
         [InlineData(FlowDirection.Outbound)]
         public void MissingPayload_DoesNotCountOrStartARequest(FlowDirection direction)
         {
-            var watch = CreateWatch();
+            using var watch = CreateWatch();
             var service = AddService(watch, IPProtocol.TCP, new PayloadFilterRule { Type = FilterRuleType.Must });
             var packet = Packet(direction);
 
             Assert.Throws<MalformedPayloadException>(() => watch.Verify(Context(packet, direction)));
             if (direction == FlowDirection.Inbound)
-                Assert.Null(watch.Evaluate(packet));
+                watch.Coordinator.Process(packet, FlowDirection.Inbound);
             else
                 watch.ReportNetworkTraffic(packet, direction);
 
@@ -250,22 +264,9 @@ namespace MadWizard.Desomnia.Network.Tests
         }
 
         [Fact]
-        public void DemandEventAccounting_FiltersEachPacket()
-        {
-            var watch = CreateWatch();
-            AddService(watch, IPProtocol.TCP);
-            watch.Report(new DemandEvent(watch.Host, packets:
-                [Packet(FlowDirection.Inbound), Packet(FlowDirection.Inbound, watchedPort: 50000)]));
-
-            var usage = Assert.IsType<NetworkHostUsage>(Assert.Single(watch.Inspect(Interval)));
-            Assert.Equal(4, usage.Bytes);
-            Assert.Equal(4, Assert.IsType<NetworkServiceUsage>(Assert.Single(usage.Tokens)).Bytes);
-        }
-
-        [Fact]
         public void ServiceSelectionOnlyRequestsIPFromInboundAddressResolution()
         {
-            var watch = CreateWatch();
+            using var watch = CreateWatch();
             AddService(watch, IPProtocol.TCP);
             Assert.Throws<IPTrafficNeededException>(() => watch.Verify(
                 new CaptureFilterContext(PeerIP) { Direction = FlowDirection.Inbound }));
@@ -281,7 +282,7 @@ namespace MadWizard.Desomnia.Network.Tests
         [InlineData(FlowDirection.Outbound, true)]
         public void RouterPolicy_UsesThePeerAddress(FlowDirection direction, bool allowWake)
         {
-            var watch = CreateWatch();
+            using var watch = CreateWatch();
             var router = new NetworkRouter("router")
             {
                 Network = watch.Network,
