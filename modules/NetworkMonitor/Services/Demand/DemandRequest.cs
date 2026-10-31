@@ -11,23 +11,19 @@ namespace MadWizard.Desomnia.Network.Demand
     {
         public required ILifetimeScope Scope { private get; init; }
 
-        public int Number { get; internal set; }
+        public required int Number { get; init; }
 
         public required NetworkHost Host { get; init; }
 
-        public NetworkService? Service => TargetEndPoint is IPServiceEndPoint ip ? Host[ip] : null;
-
-        public NetworkHost? SourceHost => Host.Network[SourceAddress];
+        public NetworkService? Service { get; private set; }
 
         public IPEndPoint SourceEndPoint { get; private set; }
         public IPEndPoint TargetEndPoint { get; private set; }
-        public IPAddress SourceAddress => SourceEndPoint.Address;
-        public IPAddress TargetAddress => TargetEndPoint.Address;
 
-        internal bool IsProvisional { get; private set; }
+        internal bool InAddressResolution { get; private set; }
         internal uint? InitialSequence { get; private set; }
 
-        private Stopwatch _stopwatch = Stopwatch.StartNew();
+        readonly Stopwatch _stopwatch = Stopwatch.StartNew();
 
         public TimeSpan Duration => _stopwatch.Elapsed;
 
@@ -35,41 +31,63 @@ namespace MadWizard.Desomnia.Network.Demand
 
         public DemandRequest(INetworkCapture trigger)
         {
-            SourceEndPoint = trigger.SourceEndPoint ?? throw new ArgumentException("Trigger packet does not contain a source IP address.");
-            TargetEndPoint = trigger.TargetEndPoint ?? throw new ArgumentException("Trigger packet does not contain a target IP address.");
-            IsProvisional = trigger.HasPacket<ArpPacket>() || trigger.HasPacket<NdpPacket>();
-            InitialSequence = trigger.FindPacket<TcpPacket>() is { Synchronize: true } tcp ? tcp.SequenceNumber : null;
+            InAddressResolution = trigger.IsAddressResolution;
 
-            EnqueuePacket(trigger);
+            SourceEndPoint      = trigger.SourceEndPoint ?? throw new ArgumentException("Trigger packet does not contain a source IP address.");
+            TargetEndPoint      = trigger.TargetEndPoint ?? throw new ArgumentException("Trigger packet does not contain a target IP address.");
         }
 
         internal bool Matches(INetworkCapture capture)
         {
-            if (!SourceAddress.Equals(capture.SourceAddress) || !TargetAddress.Equals(capture.TargetAddress))
-                return false;
+            if (InAddressResolution)
+            {
+                if (capture.FindPacket<TcpPacket>() is { Synchronize: false })
+                    return false;
 
-            if (IsProvisional)
-                return capture.FindPacket<TcpPacket>() is not { Synchronize: false };
-
-            return SourceEndPoint.Equals(capture.SourceEndPoint) && TargetEndPoint.Equals(capture.TargetEndPoint);
+                return SourceEndPoint.Address.Equals(capture.SourceAddress) 
+                    && TargetEndPoint.Address.Equals(capture.TargetAddress);
+            }
+            else
+            {
+                return SourceEndPoint.Equals(capture.SourceEndPoint)
+                    && TargetEndPoint.Equals(capture.TargetEndPoint);
+            }
         }
 
         public override bool EnqueuePacket(INetworkCapture capture)
         {
-            if (base.EnqueuePacket(capture))
+            if (Validate(capture))
             {
-                if (IsProvisional && !capture.HasPacket<ArpPacket>() && !capture.HasPacket<NdpPacket>())
+                InitialSequence ??= capture.FindPacket<TcpPacket>() is { Synchronize: true } tcp ? tcp.SequenceNumber : null;
+
+                if (InAddressResolution && !capture.IsAddressResolution)
                 {
                     SourceEndPoint = capture.SourceEndPoint!;
                     TargetEndPoint = capture.TargetEndPoint!;
-                    InitialSequence = capture.FindPacket<TcpPacket>() is { Synchronize: true } tcp ? tcp.SequenceNumber : null;
-                    IsProvisional = false;
+
+                    InAddressResolution = false;
                 }
 
-                return true;
+                Service ??= TargetEndPoint is IPServiceEndPoint ip ? Host[ip] : null;
+
+                return base.EnqueuePacket(capture);
             }
 
             return false;
+        }
+
+        private bool Validate(INetworkCapture capture)
+        {
+            if (capture.FindPacket<TcpPacket>() is { Synchronize: true } tcp)
+            {
+                // if the connection has already synchronized, ignore further SYNs
+                if (InitialSequence is uint initial && initial != tcp.SequenceNumber)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         void IDisposable.Dispose()

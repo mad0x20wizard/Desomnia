@@ -89,6 +89,25 @@ namespace MadWizard.Desomnia.Network.Watch
             return true;
         }
 
+        protected internal override IFilterContext CreateContext(ReadOnlySpan<INetworkCapture> captures, FlowDirection direction = FlowDirection.Inbound)
+        {
+            if (WatchServices)
+            {
+                foreach (var capture in captures)
+                {
+                    if (capture.LocalEndPoint(direction) is IPServiceEndPoint endpoint)
+                    {
+                        if (this.FindServiceWatch(endpoint) is { } watch)
+                        {
+                            return watch.CreateContext(captures, direction);
+                        }
+                    }
+                }
+            }
+
+            return base.CreateContext(captures, direction);
+        }
+
         public bool Verify(IFilterContext context)
         {
             // A selected service owns its policy, including inherited host rules.
@@ -97,7 +116,7 @@ namespace MadWizard.Desomnia.Network.Watch
             {
                 if (context is IIPServiceFilterContext ips)
                 {
-                    if (this[Host[ips.Service]] is NetworkServiceWatch watch)
+                    if (this.FindServiceWatch(ips.Service) is NetworkServiceWatch watch)
                     {
                         return !watch.Filter.Value.ShouldFilter(context);
                     }
@@ -113,7 +132,7 @@ namespace MadWizard.Desomnia.Network.Watch
 
                 return false;
             }
-            else // Host only monitoring
+            else // Host-only monitoring
             {
                 return !Filter.Value.ShouldFilter(context);
             }

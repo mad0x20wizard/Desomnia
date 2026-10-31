@@ -46,9 +46,23 @@ namespace MadWizard.Desomnia.Network.Demand
         {
             if (ShouldProcess(capture))
             {
-                AnalyzeInboundTraffic(capture);
+                ProcessInboundTraffic(capture);
 
-                AnalyzeOutboundTraffic(capture);
+                ProcessOutboundTraffic(capture);
+            }
+        }
+
+        private void ProcessInboundTraffic(INetworkCapture capture)
+        {
+            foreach (var detector in Detectors)
+            {
+                if (detector.Examine(capture) is NetworkHost host)
+                {
+                    if (Monitor[host] is NetworkHostWatch watch)
+                    {
+                        watch.Coordinator.Process(capture, FlowDirection.Inbound); break;
+                    }
+                }
             }
         }
 
@@ -59,7 +73,7 @@ namespace MadWizard.Desomnia.Network.Demand
          * destination-keyed, so wake/verify/forward logic never sees a packet from
          * the watched host's own side.
          */
-        private void AnalyzeOutboundTraffic(INetworkCapture capture)
+        private void ProcessOutboundTraffic(INetworkCapture capture)
         {
             if (capture.HasPacket<IPPacket>())
             {
@@ -68,20 +82,6 @@ namespace MadWizard.Desomnia.Network.Demand
                     if (Monitor[host] is LocalHostWatch watch)
                     {
                         watch.Coordinator.Process(capture, FlowDirection.Outbound);
-                    }
-                }
-            }
-        }
-
-        private void AnalyzeInboundTraffic(INetworkCapture capture)
-        {
-            foreach (var detector in Detectors)
-            {
-                if (detector.Examine(capture) is NetworkHost host)
-                {
-                    if (Monitor[host] is NetworkHostWatch watch)
-                    {
-                        watch.Coordinator.Process(capture, FlowDirection.Inbound); break;
                     }
                 }
             }

@@ -5,8 +5,8 @@ namespace MadWizard.Desomnia.Network.Demand
 {
     public partial class DemandRequestBuffer : IIEnumerable<INetworkCapture>
     {
-        private Channel<INetworkCapture> IncomingQueue { get => field ??= Channel.CreateUnbounded<INetworkCapture>(); } = null!;
-        private Queue<INetworkCapture> OutgoingQueue { get => field ??= new Queue<INetworkCapture>(); } = null!;
+        private Channel<INetworkCapture>    IncomingQueue { get => field ??= Channel.CreateUnbounded<INetworkCapture>(); } = null!;
+        private Queue<INetworkCapture>      OutgoingQueue { get => field ??= new Queue<INetworkCapture>(); } = null!;
 
         public async IAsyncEnumerable<INetworkCapture> ReadPackets(TimeSpan timeout)
         {

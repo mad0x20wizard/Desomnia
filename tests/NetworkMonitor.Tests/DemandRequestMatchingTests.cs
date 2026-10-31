@@ -310,9 +310,9 @@ public class DemandRequestMatchingTests
         var request = Assert.IsType<DemandRequest>(fixture.Dispatch(resolution));
         var syn = FilterParserPackets.Tcp(100, syn: true, ipv6: ipv6);
 
-        Assert.True(request.IsProvisional);
+        Assert.True(request.InAddressResolution);
         Assert.Null(fixture.Dispatch(syn));
-        Assert.False(request.IsProvisional);
+        Assert.False(request.InAddressResolution);
         Assert.Equal(syn.SourceEndPoint, request.SourceEndPoint);
         Assert.Equal(syn.TargetEndPoint, request.TargetEndPoint);
         Assert.Equal(1, request.Number);

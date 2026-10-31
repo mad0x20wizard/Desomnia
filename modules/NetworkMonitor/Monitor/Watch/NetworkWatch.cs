@@ -18,7 +18,7 @@ namespace MadWizard.Desomnia.Network.Watch
 
         public abstract bool CanTriggerDemand(INetworkCapture capture);
 
-        internal IFilterContext CreateContext(ReadOnlySpan<INetworkCapture> captures, FlowDirection direction = FlowDirection.Inbound)
+        protected internal virtual IFilterContext CreateContext(ReadOnlySpan<INetworkCapture> captures, FlowDirection direction = FlowDirection.Inbound)
         {
             return Parser.CreateContext(captures, direction);
         }

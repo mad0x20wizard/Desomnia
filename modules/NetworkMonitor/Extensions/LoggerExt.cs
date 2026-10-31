@@ -25,8 +25,8 @@ namespace Microsoft.Extensions.Logging
 
             if (logger.BeginHostScope(request.Host) is IDisposable dHost)
                 scope.Add(dHost);
-
-            object source = (object?)request.SourceHost ?? request.SourceEndPoint;
+    
+            object source = (object?)request.Host.Network[request.SourceEndPoint.Address] ?? request.SourceEndPoint;
             string sourceName = (source is NetworkHost host ? host.Name : source.ToString())!;
 
             if (logger.BeginScope(new Dictionary<string, object> { ["Source"] = source! }) is IDisposable dSource)

@@ -52,14 +52,7 @@ namespace MadWizard.Desomnia.Network.Demand
                     {
                         Task.Run(async () =>
                         {
-                            try
-                            {
-                                await ExecuteDemandRequest(request);
-                            }
-                            catch (Exception exception)
-                            {
-                                Logger.LogError(exception, "Failed to process demand for {Host}", Watch.Host.Name);
-                            }
+                            await ExecuteRequest(request);
                         });
                     } break;
 
@@ -72,18 +65,11 @@ namespace MadWizard.Desomnia.Network.Demand
 
         private DemandRequest? FindMatchingRequest(INetworkCapture capture)
         {
+            DemandRequest? ongoing = null;
+
             // Prefer an established identity over a provisional address-resolution request.
-            var ongoing = _ongoingRequests.FirstOrDefault(request => !request.IsProvisional && request.Matches(capture))
-                ?? _ongoingRequests.FirstOrDefault(request => request.IsProvisional && request.Matches(capture));
-
-            if (capture.FindPacket<TcpPacket>() is { Synchronize: true } tcp
-                && ongoing?.InitialSequence is uint initial && initial != tcp.SequenceNumber)
-            {
-                Logger.LogWarning("Ignoring SYN with sequence {Sequence}; {Request} already tracks {Source} -> {Target} from sequence {Initial}",
-                    tcp.SequenceNumber, ongoing, ongoing.SourceEndPoint, ongoing.TargetEndPoint, initial);
-
-                return null;
-            }
+            ongoing ??= _ongoingRequests.FirstOrDefault(request => !request.InAddressResolution && request.Matches(capture));
+            ongoing ??= _ongoingRequests.FirstOrDefault(request => request.InAddressResolution && request.Matches(capture));
 
 
             return ongoing;
@@ -111,7 +97,7 @@ namespace MadWizard.Desomnia.Network.Demand
 
             try
             {
-                var context = CreateContext(new(ref capture), direction);
+                var context = Watch.CreateContext(new(ref capture), direction);
 
                 if (Watch.Verify(context))
                 {
@@ -141,9 +127,11 @@ namespace MadWizard.Desomnia.Network.Demand
 
             try
             {
-                var request = scope.Resolve<DemandRequest>(TypedParameter.From(trigger), TypedParameter.From(this));
+                var request = scope.Resolve<DemandRequest>(
+                    TypedParameter.From(_requestNr++),
+                    TypedParameter.From(trigger));
 
-                request.Number = _requestNr++;
+                request.EnqueuePacket(trigger);
 
                 scope.CurrentScopeEnding += (sender, args) => EndRequest(request);
 
@@ -159,103 +147,93 @@ namespace MadWizard.Desomnia.Network.Demand
             }
         }
 
-        private IFilterContext CreateContext(ReadOnlySpan<INetworkCapture> captures, FlowDirection direction = FlowDirection.Inbound)
+        internal async Task ExecuteRequest(DemandRequest request)
         {
-            if (Watch.WatchServices)
-            {
-                foreach (var capture in captures)
-                {
-                    var endpoint = direction == FlowDirection.Inbound ? capture.TargetEndPoint : capture.SourceEndPoint;
-
-                    if (endpoint is IPServiceEndPoint service && Watch.FindServiceWatch(service) is { } watch)
-                    {
-                        return watch.CreateContext(captures, direction);
-                    }
-                }
-            }
-
-            return Watch.CreateContext(captures, direction);
-        }
-
-        internal async Task ExecuteDemandRequest(DemandRequest request)
-        {
-            using var scope = Logger.BeginRequestScope(Watch, request);
-
             using (request)
             {
-                bool forward = true;
+                using var scope = Logger.BeginRequestScope(Watch, request);
 
-                await foreach (var packet in request.ReadPackets(Watch.DemandOptions.Timeout))
+                try
                 {
-                    if (request.Result is not null)
-                        break;
+                    bool forward = true;
 
-                    using var scopePacket = Logger.BeginRequestPacketScope(packet);
-
-                    try
+                    await foreach (var packet in request.ReadPackets(Watch.DemandOptions.Timeout))
                     {
-                        var context = CreateContext(request.ToArray());
+                        if (request.Result is not null)
+                            break;
 
-                        if (Watch.Verify(context))
+                        using var scopePacket = Logger.BeginRequestPacketScope(packet);
+
+                        try
                         {
-                            request.Complete();
+                            var context = Watch.CreateContext(request.ToArray());
 
-                            await ReportDemand(request, forward);
-
-                            request.Result ??= DemandResult.Valid;
-                        }
-                    }
-                    catch (IPTrafficNeededException)
-                    {
-                        if (Watch.IsOnline || !request.IsProvisional)
-                            continue; // The transport packet may already be on its way or queued.
-                        if (!Watch.IsOnline && packet.TargetAddress is IPAddress address)
-                        {
-                            if (Watch.AdvertiseOptions.ShouldAdvertiseOnRemoteHostDemand(address))
+                            if (Watch.Verify(context))
                             {
-                                Logger.LogTrace($"More information needed; try to request IP unicast traffic");
+                                request.Complete();
 
-                                if (await Watch.RequestIPUnicastTrafficTo(address) is PhysicalAddress mac)
+                                await ReportDemand(request, forward);
+
+                                request.Result ??= DemandResult.Valid;
+                            }
+                        }
+                        catch (IPTrafficNeededException)
+                        {
+                            if (Watch.IsOnline || !request.InAddressResolution)
+                                continue; // The transport packet may already be on its way or queued.
+                            if (!Watch.IsOnline && packet.TargetAddress is IPAddress address)
+                            {
+                                if (Watch.AdvertiseOptions.ShouldAdvertiseOnRemoteHostDemand(address))
                                 {
-                                    if (request.Result is not null)
-                                        break;
-                                    AddressMapping.Advertise(new(address, mac), respondTo: packet);
+                                    Logger.LogTrace($"More information needed; try to request IP unicast traffic");
 
-                                    continue;
+                                    if (await Watch.RequestIPUnicastTrafficTo(address) is PhysicalAddress mac)
+                                    {
+                                        if (request.Result is not null)
+                                            break;
+                                        AddressMapping.Advertise(new(address, mac), respondTo: packet);
+
+                                        continue;
+                                    }
                                 }
                             }
                         }
-                    }
-                    catch (IPServicePayloadNeededException needed)
-                    {
-                        if (Watch.IsOnline)
+                        catch (IPServicePayloadNeededException needed)
                         {
-                            continue; // the host will accept the connection by itself
-                        }
-                        else
-                        {
-                            if (needed.Service.Protocol.HasFlag(IPProtocol.TCP)) // we need to answer on behalf of the watched host
+                            if (Watch.IsOnline)
                             {
-                                forward = false;
-
-                                // TODO: ConnectionService: send SYN and watch in active mode
-
-                                throw new NotImplementedException(); // LATER: Implement payload filters
+                                continue; // the host will accept the connection by itself
                             }
+                            else
+                            {
+                                if (needed.Service.Protocol.HasFlag(IPProtocol.TCP)) // we need to answer on behalf of the watched host
+                                {
+                                    forward = false;
 
+                                    // TODO: ConnectionService: send SYN and watch in active mode
+
+                                    throw new NotImplementedException(); // LATER: Implement payload filters
+                                }
+
+                            }
                         }
+                        catch (MalformedPayloadException ex)
+                        {
+                            Logger.LogTrace(ex, "Malformed demand payload; rejecting request");
+
+                            request.Result ??= DemandResult.Error;
+                        }
+
+                        request.Result ??= DemandResult.Filtered;
+
+                        break;
                     }
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogError(ex, "Error while executing DemandRequest");
 
-                    catch (MalformedPayloadException exception)
-                    {
-                        Logger.LogTrace(exception, "Malformed demand payload; rejecting request");
-
-                        request.Result ??= DemandResult.Error;
-                    }
-
-                    request.Result ??= DemandResult.Filtered;
-
-                    break;
+                    request.Result ??= DemandResult.Error;
                 }
 
                 request.Result ??= DemandResult.Timeout;
@@ -264,7 +242,7 @@ namespace MadWizard.Desomnia.Network.Demand
 
         internal Task ReportDemand(DemandRequest request, bool forward)
         {
-            Watch.ReportNetworkTraffic(CreateContext(request.ToArray(), FlowDirection.Inbound));
+            Watch.ReportNetworkTraffic(Watch.CreateContext(request.ToArray(), FlowDirection.Inbound));
 
             return Watch.TriggerDemandAsync(new(request)
             {

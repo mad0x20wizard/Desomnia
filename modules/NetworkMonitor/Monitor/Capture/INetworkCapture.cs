@@ -1,4 +1,5 @@
-﻿using PacketDotNet;
+﻿using MadWizard.Desomnia.Network.Filter;
+using PacketDotNet;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -94,6 +95,16 @@ namespace MadWizard.Desomnia.Network.Capture
 
             public IPAddress? SourceAddress => capture.SourceEndPoint?.Address;
             public IPAddress? TargetAddress => capture.TargetEndPoint?.Address;
+
+            public IPEndPoint? LocalEndPoint(FlowDirection direction)
+            {
+                return direction == FlowDirection.Inbound ? capture.TargetEndPoint : capture.SourceEndPoint;
+            }
+
+            public IPEndPoint? RemoteEndPoint(FlowDirection direction)
+            {
+                return direction == FlowDirection.Inbound ? capture.SourceEndPoint : capture.TargetEndPoint;
+            }
         }
     }
 
@@ -107,6 +118,14 @@ namespace MadWizard.Desomnia.Network.Capture
                 && capture.SourceAddress!.Equals(capture.TargetAddress);
             public bool IsARPProbe => capture.FindPacket<ArpPacket>()           is { Operation: ArpOperation.Request }
                 && capture.SourceAddress!.Equals(IPAddress.Any);
+
+            public bool IsAddressResolution
+            {
+                get
+                {
+                    return capture.HasPacket<ArpPacket>() || capture.HasPacket<NdpPacket>();
+                }
+            }
 
             public bool IsDuplicateAddressDetection
             {
