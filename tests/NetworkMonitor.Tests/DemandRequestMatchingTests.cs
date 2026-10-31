@@ -30,6 +30,18 @@ public class DemandRequestMatchingTests
         public override bool Matches(IHTTPFilterContext context) => true;
     }
 
+    private sealed class UdpPayloadRule : FilterRule<IIPServicePayloadFilterContext>
+    {
+        public List<string> EvaluatedPayloads { get; } = [];
+
+        public override bool Matches(IIPServicePayloadFilterContext context)
+        {
+            var payload = System.Text.Encoding.ASCII.GetString(context.PayloadData);
+            EvaluatedPayloads.Add(payload);
+            return payload == "allowed";
+        }
+    }
+
     private sealed class TestWatch : NetworkHostWatch
     {
         public bool Online { get; set; }
@@ -122,15 +134,16 @@ public class DemandRequestMatchingTests
             };
         }
 
-        public NetworkServiceWatch AddService(ushort port = 80, bool http = false)
+        public NetworkServiceWatch AddService(ushort port = 80, bool http = false,
+            IPProtocol protocol = IPProtocol.TCP, FilterRule[]? rules = null)
         {
             // A service-local parser is supplied to its watch; requests still use the host scope.
             var scope = Scope.BeginLifetimeScope(builder =>
                 builder.RegisterInstance<IFilterContextParser>(http ? new HTTPFilterContextParser() : new DefaultFilterContextParser()));
-            var watch = new NetworkServiceWatch(new NetworkService("service", new(IPProtocol.TCP, port)))
+            var watch = new NetworkServiceWatch(new NetworkService("service", new(protocol, port)))
             {
                 Parser = scope.Resolve<IFilterContextParser>(),
-                Filter = new(() => new RuleFilter(http ? [new HttpContextRule { Type = FilterRuleType.Must }] : []))
+                Filter = new(() => new RuleFilter(rules ?? (http ? [new HttpContextRule { Type = FilterRuleType.Must }] : [])))
             };
             Watch.Host.AddService(watch.Service);
             watch.Demand += _ => Task.CompletedTask;
@@ -328,14 +341,20 @@ public class DemandRequestMatchingTests
     public async Task SynRetriesJoinButANewAttemptDoesNotMixItsHistory()
     {
         using var fixture = new Fixture();
+        fixture.Watch.Online = true;
+        fixture.AddService(http: true);
         var syn = FilterParserPackets.Tcp(100, syn: true);
         var request = Assert.IsType<DemandRequest>(fixture.Dispatch(syn));
         Assert.Null(fixture.Dispatch(syn));
         Assert.Null(fixture.Dispatch(FilterParserPackets.Tcp(200, syn: true)));
+        var headers = FilterParserPackets.Tcp(101, "GET / HTTP/1.1\r\nHost: test\r\n\r\n");
+        Assert.Null(fixture.Dispatch(headers));
+        Assert.Single(fixture.Requests);
 
         fixture.Resume();
         await fixture.Finished(request);
-        Assert.Equal(new[] { syn, syn }, request.ToArray());
+        Assert.Equal(DemandResult.Valid, request.Result);
+        Assert.Equal(new[] { syn, syn, headers }, request.ToArray());
     }
 
     [Fact]
@@ -383,24 +402,44 @@ public class DemandRequestMatchingTests
         Assert.Equal(capture.PayloadLength, usage.Bytes);
     }
 
-    [Fact]
-    public async Task ProvisionalUdpHistoryIsInterpretedByTheParser()
+    [Theory]
+    [InlineData("rejected", "allowed", false)]
+    [InlineData("allowed", "rejected", true)]
+    public async Task QueuedUdpStopsAtTheFirstDefinitiveDecision(string firstPayload, string secondPayload, bool accepted)
     {
         using var fixture = new Fixture();
-        fixture.Watch.AwaitServices = true;
+        var rule = new UdpPayloadRule { Type = FilterRuleType.Must };
+        fixture.AddService(protocol: IPProtocol.UDP, rules: [rule]);
+        DemandEvent? demand = null;
+        fixture.Watch.Demand += @event =>
+        {
+            demand = Assert.IsType<DemandEvent>(@event);
+            return Task.CompletedTask;
+        };
         var resolution = FilterParserPackets.Arp();
         var request = Assert.IsType<DemandRequest>(fixture.Dispatch(resolution));
-        fixture.Watch.AwaitServices = false;
-        var first = FilterParserPackets.Udp("first");
-        var second = FilterParserPackets.Udp("second");
+        var first = FilterParserPackets.Udp(firstPayload);
+        var second = FilterParserPackets.Udp(secondPayload);
         Assert.Null(fixture.Dispatch(first));
         Assert.Null(fixture.Dispatch(second));
+
         fixture.Resume();
         await fixture.Finished(request);
-        Assert.Equal(DemandResult.Valid, request.Result);
-        Assert.Equal(new[] { resolution, first, second }, request.ToArray());
-        var context = Assert.IsAssignableFrom<IIPServicePayloadFilterContext>(fixture.Watch.CreateContext(request.ToArray()));
-        Assert.Equal(second.PayloadData, context.PayloadData);
+
+        Assert.Equal(accepted ? DemandResult.Valid : DemandResult.Filtered, request.Result);
+        Assert.Equal(new[] { firstPayload }, rule.EvaluatedPayloads);
+        Assert.Equal(new[] { resolution, first }, request.ToArray());
+        if (accepted)
+        {
+            Assert.NotNull(demand);
+            Assert.True(demand.CanBeForwarded);
+            Assert.Equal(new[] { resolution, first }, demand.ToArray());
+        }
+        else
+        {
+            Assert.Null(demand);
+            Assert.Empty(fixture.Watch.Inspect(TimeSpan.FromSeconds(1)));
+        }
     }
 
     [Fact]
@@ -465,12 +504,17 @@ public class DemandRequestMatchingTests
     public async Task ReconstructedDemandCountsOnePacketAndDeduplicatesRetransmittedBytes(int threshold, bool expectedUsage)
     {
         using var fixture = new Fixture();
+        fixture.Watch.Online = true;
+        fixture.AddService(http: true);
         fixture.Watch.Threshold = new TransmissionThreshold { Amount = threshold };
         var syn = FilterParserPackets.Tcp(100, syn: true);
-        var data = FilterParserPackets.Tcp(101, "payload");
+        const string headers = "GET / HTTP/1.1\r\nHost: test\r\n";
+        var data = FilterParserPackets.Tcp(101, headers);
+        var end = FilterParserPackets.Tcp(101 + (uint)headers.Length, "\r\n");
         var request = Assert.IsType<DemandRequest>(fixture.Dispatch(syn));
         Assert.Null(fixture.Dispatch(data));
         Assert.Null(fixture.Dispatch(data));
+        Assert.Null(fixture.Dispatch(end));
 
         fixture.Resume();
         await fixture.Finished(request);
@@ -478,7 +522,7 @@ public class DemandRequestMatchingTests
         Assert.Equal(DemandResult.Valid, request.Result);
         var usage = fixture.Watch.Inspect(TimeSpan.FromSeconds(1)).ToArray();
         if (expectedUsage)
-            Assert.Equal(data.PayloadLength, Assert.IsType<NetworkHostUsage>(Assert.Single(usage)).Bytes);
+            Assert.Equal(headers.Length + 2, Assert.IsType<NetworkHostUsage>(Assert.Single(usage)).Bytes);
         else
             Assert.Empty(usage);
     }

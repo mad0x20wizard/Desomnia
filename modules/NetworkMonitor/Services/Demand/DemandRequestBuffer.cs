@@ -15,10 +15,8 @@ namespace MadWizard.Desomnia.Network.Demand
             while (await DequeuePacket(cts.Token) is INetworkCapture packet)
             {
                 OutgoingQueue.Enqueue(packet);
-                // Include an already queued transport trigger when evaluating an ARP/NDP request.
-                while (IncomingQueue.Reader.TryRead(out var pending))
-                    OutgoingQueue.Enqueue(pending);
 
+                // Evaluate each capture before later packets can change the decision.
                 yield return packet;
             }
         }
