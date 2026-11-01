@@ -9,11 +9,13 @@ namespace MadWizard.Desomnia.Network.Configuration.Hosts
 
         private SleepProxyMetrics Metrics { get; set; } = SleepProxyMetrics.Best;
 
+        private uint FeatureLevel { get; set; } = 0;
+
         public override IEnumerable<ServiceInfo> Services
         {
             get
             {
-                yield return new SleepProxyServiceInfo(Port) { Name = "SleepProxy", Metrics = Metrics };
+                yield return new SleepProxyServiceInfo(Port) { Name = "SleepProxy", Metrics = Metrics, FeatureLevel = FeatureLevel };
             }
         }
     }

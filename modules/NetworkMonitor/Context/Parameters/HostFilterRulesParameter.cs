@@ -8,7 +8,7 @@ using NetTools;
 namespace MadWizard.Desomnia.Network.Context.Parameters
 {
     internal class HostFilterRulesParameter(IPFilterRuleInfo filter) : ResolvedParameter(
-        (pi, ctx) => pi.ParameterType == typeof(IEnumerable<HostFilterRule>), 
+        (pi, ctx) => pi.ParameterType == typeof(HostFilterRule[]),
         (pi, ctx) =>
         {
             List<HostFilterRule> rules = [];
@@ -45,7 +45,7 @@ namespace MadWizard.Desomnia.Network.Context.Parameters
                 }
             }
 
-            return rules;
+            return rules.ToArray();
         })
     {
         internal static HostFilterRulesParameter From(IPFilterRuleInfo filter) => new(filter);

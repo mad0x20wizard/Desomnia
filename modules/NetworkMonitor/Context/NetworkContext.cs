@@ -235,7 +235,7 @@ namespace MadWizard.Desomnia.Network.Context
 
                         ushort port = parent.Resolve<UDPSocketService>().Reserve(Config.SleepProxyPort, sharedPort);
 
-                        var service = new SleepProxyService(port)
+                        var service = new DesomniaSleepProxyService(port)
                         {
                             Metrics = Config.SleepProxyMetrics,
 
@@ -263,7 +263,7 @@ namespace MadWizard.Desomnia.Network.Context
 
                         builder.RegisterType<SleepProxyResolver>()
                             .WithParameter(new LocalHostParameter<NetworkHost>())
-                            .WithParameter(TypedParameter.From(service))
+                            .WithParameter(TypedParameter.From<SleepProxyService>(service))
                             .WithMetadata<DatagramService.SocketMetadata>(meta => meta
                                 .For(m => m.Port, port)
                                 .For(m => m.Shared, sharedPort))

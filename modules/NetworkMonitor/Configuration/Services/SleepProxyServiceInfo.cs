@@ -15,12 +15,29 @@ namespace MadWizard.Desomnia.Network.Configuration.Services
 
         internal SleepProxyMetrics Metrics { get; set; } = SleepProxyMetrics.Best;
 
-        public override SleepProxyService Service => new(Port)
-        {
-            Name = Name,
-            ServiceName = ServiceName!,
+        internal uint FeatureLevel { get; set; }
 
-            Metrics = Metrics
-        };
+        public override SleepProxyService Service
+        {
+            get
+            {
+                if (FeatureLevel > 0)
+                {
+                    return new DesomniaSleepProxyService(Port, FeatureLevel)
+                    {
+                        Name = Name,
+                        Metrics = Metrics,
+                        Properties = Properties,
+                    };
+                }
+
+                return new SleepProxyService(Port)
+                {
+                    Name = Name,
+                    Metrics = Metrics,
+                    Properties = Properties
+                };
+            }
+        }
     }
 }

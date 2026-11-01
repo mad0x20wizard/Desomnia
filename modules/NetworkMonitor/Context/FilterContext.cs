@@ -176,7 +176,8 @@ namespace MadWizard.Desomnia.Network.Context
                 builder.RegisterType<HTTPRequestFilterRule>().As<FilterRule>()
                     .WithParameter(TypedParameter.From(filter.Type))
                     .WithParameter(TypedParameter.From<HTTPRequestPattern>(filter))
-                    .WithParameter(nameof(HTTPRequestFilterRule.Rules), Array.Empty<HTTPRequestFilterRule>()) // TODO: Implement nested rules recursively
+                    .WithParameter(nameof(HTTPRequestFilterRule.HostRules), Array.Empty<HostFilterRule>())
+                    .WithParameter(nameof(HTTPRequestFilterRule.RequestRules), Array.Empty<HTTPRequestFilterRule>()) // TODO: Implement nested rules recursively
                     .WithMetadata("tag", _tagName)
                     .SingleInstance();
 
@@ -227,7 +228,7 @@ namespace MadWizard.Desomnia.Network.Context
 
         protected internal virtual void ResolveFilterRules()
         {
-            Scope?.Resolve<IEnumerable<FilterRule>>();
+            Scope?.Resolve<FilterRule[]>();
         }
         #endregion
     }

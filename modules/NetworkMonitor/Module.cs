@@ -35,7 +35,7 @@ namespace MadWizard.Desomnia.Network
     public class Module : ConfigurableModule<ModuleConfig<NetworkMonitorConfig>>, IXConfigurationMigration
     {
         #region Versioning
-        protected override uint MinVersion => 3;
+        protected override uint MinVersion => 4;
 
         void IXConfigurationMigration.Run(XDocument configuration, uint version)
         {
@@ -43,6 +43,7 @@ namespace MadWizard.Desomnia.Network
             {
                 case 2: V2.Run(configuration); break;
                 case 3: V3.Run(configuration); break;
+                case 4: V4.Run(configuration); break;
             }
         }
         #endregion

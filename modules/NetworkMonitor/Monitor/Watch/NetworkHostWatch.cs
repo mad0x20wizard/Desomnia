@@ -108,7 +108,7 @@ namespace MadWizard.Desomnia.Network.Watch
             return base.CreateContext(captures, direction);
         }
 
-        public bool Verify(IFilterContext context)
+        public override bool Verify(IFilterContext context)
         {
             // A selected service owns its policy, including inherited host rules.
             // Address resolution can request transport information after host-only vetoes.
@@ -118,14 +118,14 @@ namespace MadWizard.Desomnia.Network.Watch
                 {
                     if (this.FindServiceWatch(ips.Service) is NetworkServiceWatch watch)
                     {
-                        return !watch.Filter.Value.ShouldFilter(context);
+                        return watch.Verify(context);
                     }
 
                     return false; // does not match any tracked service
                 }
 
                 // can we decline the request by host rules only?
-                if (context is not IIPFilterContext && context.IsInbound && !Filter.Value.ShouldFilter(context))
+                if (context is not IIPFilterContext && context.IsInbound && base.Verify(context))
                 {
                     throw new IPTrafficNeededException();
                 }
@@ -134,7 +134,7 @@ namespace MadWizard.Desomnia.Network.Watch
             }
             else // Host-only monitoring
             {
-                return !Filter.Value.ShouldFilter(context);
+                return base.Verify(context);
             }
         }
 

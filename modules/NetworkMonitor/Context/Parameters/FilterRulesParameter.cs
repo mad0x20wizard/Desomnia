@@ -6,14 +6,14 @@ using MadWizard.Desomnia.Network.Filter.Rules;
 namespace MadWizard.Desomnia.Network.Context.Parameters
 {
     internal class FilterRulesParameter(string? tagName) : ResolvedParameter(
-        (pi, ctx) => pi.ParameterType == typeof(IEnumerable<FilterRule>),
+        (pi, ctx) => pi.ParameterType == typeof(FilterRule[]),
         (pi, ctx) => FindFilterRulesBy(ctx, tagName))
     {
         // Filter the metadata before constructing rules from unrelated parent scopes.
-        private static IEnumerable<FilterRule> FindFilterRulesBy(IComponentContext ctx, string? tag) =>
+        private static FilterRule[] FindFilterRulesBy(IComponentContext ctx, string? tag) =>
              ctx.Resolve<IEnumerable<Meta<Lazy<FilterRule>>>>()
                 .Where(rule => CheckMeta(rule, tag))
-                .Select(rule => rule.Value.Value);
+                .Select(rule => rule.Value.Value).ToArray();
 
         private static bool CheckMeta(Meta<Lazy<FilterRule>> rule, string? tag)
         {

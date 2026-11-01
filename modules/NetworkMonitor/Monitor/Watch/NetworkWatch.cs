@@ -35,6 +35,11 @@ namespace MadWizard.Desomnia.Network.Watch
             IsWatching = true;
         }
 
+        public virtual bool Verify(IFilterContext context)
+        {
+            return !Filter.Value.ShouldFilter(context);
+        }
+
         protected void ReportNetworkTraffic(long? bytes = null, FlowDirection direction = FlowDirection.Inbound)
         {
             if (direction == FlowDirection.Inbound)

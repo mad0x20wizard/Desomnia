@@ -26,6 +26,9 @@ namespace MadWizard.Desomnia.Network.Naming.Options
 
             foreach (var filter in Filters)
             {
+                if (!Enum.IsDefined(filter.Type))
+                    throw new FormatException($"Unknown filter operator: {(byte)filter.Type}");
+
                 switch (filter)
                 {
                     case StaticHostFilterEntry entry:
@@ -66,6 +69,8 @@ namespace MadWizard.Desomnia.Network.Naming.Options
             {
                 var kind = (FilterType)reader.ReadByte();
                 var type = (FilterRuleType)reader.ReadByte();
+                if (!Enum.IsDefined(type))
+                    throw new FormatException($"Unknown filter operator: {(byte)type}");
 
                 Filters.Add(kind switch
                 {

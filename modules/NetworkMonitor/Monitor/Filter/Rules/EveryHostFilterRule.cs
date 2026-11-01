@@ -1,7 +1,9 @@
 namespace MadWizard.Desomnia.Network.Filter.Rules
 {
-    public class EveryHostFilterRule : FilterRule<IFilterContext, HostFilterRule>
+    public class EveryHostFilterRule : CompoundFilterRule<IFilterContext>
     {
-        // match all hosts
+        public required HostFilterRule[] HostRules { get; init; }
+
+        protected override FilterRule[] Rules => HostRules;
     }
 }

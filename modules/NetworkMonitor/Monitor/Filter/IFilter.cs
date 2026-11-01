@@ -4,14 +4,14 @@ namespace MadWizard.Desomnia.Network.Filter
 {
     public interface IFilter
     {
-        IEnumerable<FilterRule> Rules => [];
+        FilterRule[] Rules => [];
 
         bool ShouldFilter(IFilterContext context);
     }
 
     internal class CompositeFilter(IEnumerable<IFilter> filters) : IFilter
     {
-        IEnumerable<FilterRule> IFilter.Rules => filters.SelectMany(x => x.Rules);
+        FilterRule[] IFilter.Rules => field ??= [.. filters.SelectMany(x => x.Rules)];
 
         bool IFilter.ShouldFilter(IFilterContext context)
         {

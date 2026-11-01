@@ -10,7 +10,7 @@ namespace MadWizard.Desomnia.Network.SleepProxy
     /// ("AA-BB-CC-DD.F"), where bit 1 signals TCP Keepalive support.
     /// </summary>
     [TypeConverter(typeof(SleepProxyMetricsConverter))]
-    internal readonly struct SleepProxyMetrics : IComparable<SleepProxyMetrics>
+    public readonly struct SleepProxyMetrics : IComparable<SleepProxyMetrics>
     {
         public static SleepProxyMetrics Best    => new(10, 10, 10, 10);
         public static SleepProxyMetrics Average => new(50, 50, 50, 50);

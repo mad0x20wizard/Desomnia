@@ -31,7 +31,7 @@ namespace MadWizard.Desomnia.Network.Watch
         public required MulticastDNSService     MulticastDNS    { private get; init; }
 
         public required Func<LocalHostWatch, SleepProxyRegistration> CreateSleepProxyRegistration { private get; init; }
-        public required Func<SleepProxyRegistration, ushort, SleepProxyRegistrationMessageBurst> CreateMessageBurst { private get; init; }
+        public required Func<SleepProxyService, SleepProxyRegistration, ushort, SleepProxyRegistrationMessageBurst> CreateMessageBurst { private get; init; }
 
         protected internal override bool MayStartRequest(INetworkCapture capture)
         {
@@ -134,7 +134,7 @@ namespace MadWizard.Desomnia.Network.Watch
             // A registration exceeding the configured MTU travels as a burst of messages sharing one
             // id, fired back-to-back (like Apple's client) and acknowledged with a single response;
             // without an MTU, an oversized update is left to IP fragmentation.
-            var burst = CreateMessageBurst(reg, HandoffOptions.MTU ?? 0);
+            var burst = CreateMessageBurst(service, reg, HandoffOptions.MTU ?? 0);
 
             try
             {

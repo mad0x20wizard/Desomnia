@@ -110,7 +110,7 @@ namespace MadWizard.Desomnia.Network.Naming
             {
                 foreach (ServiceInstance instance in LiveInstances().Where(i => i.DomainName == txt.Name))
                 {
-                    instance.Text = [.. txt.Strings]; // set or replace all strings
+                    instance.Text = txt.TTL > TimeSpan.Zero ? [.. txt.Strings] : null;
                 }
             }
 
@@ -118,7 +118,7 @@ namespace MadWizard.Desomnia.Network.Naming
             foreach (ServiceInstance instance in newInstances)
             {
                 if (instance.Text == null)
-                    MulticastDNS.Browse(instance.HostDomainName, DnsType.TXT);
+                    MulticastDNS.Browse(instance.DomainName, DnsType.TXT);
 
                 if (!instance.Addresses.Any(ip => ip.AddressFamily == AddressFamily.InterNetwork))
                     MulticastDNS.Browse(instance.HostDomainName, DnsType.A);

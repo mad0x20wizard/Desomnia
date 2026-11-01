@@ -1,3 +1,4 @@
+using MadWizard.Desomnia.Network.Filter;
 using MadWizard.Desomnia.Network.Filter.Rules;
 using MadWizard.Desomnia.Firewall.Manager;
 using NetTools;
@@ -6,96 +7,103 @@ using System.Numerics;
 
 namespace MadWizard.Desomnia.Firewall
 {
-    /// <summary>
-    /// Projects static source predicates into broad permits and effective exclusions.
-    /// Nested exclusions become blocks only where no alternative Must authorizes the source.
-    /// </summary>
+    /// <summary>Projects static service policy, preserving conjunction, alternatives and nested vetoes.</summary>
     internal static class FirewallRuleCompiler
     {
         internal static FirewallRule[] Compile(IEnumerable<IPAddress> localAddresses, IPService service,
-            IEnumerable<PacketFilterRule> rules)
+            FilterRule[] rules)
         {
-            var configured = rules.ToArray();
             if (service.Protocol == (IPProtocol.TCP | IPProtocol.UDP))
             {
                 var addresses = localAddresses.ToArray();
-                return [.. Compile(addresses, new(IPProtocol.TCP, service.Port), configured),
-                    .. Compile(addresses, new(IPProtocol.UDP, service.Port), configured)];
+                return [.. Compile(addresses, new(IPProtocol.TCP, service.Port), rules),
+                    .. Compile(addresses, new(IPProtocol.UDP, service.Port), rules)];
             }
             if (service.Protocol is not (IPProtocol.TCP or IPProtocol.UDP))
                 throw new NotSupportedException($"Unsupported service protocol {service.Protocol}.");
 
-            List<SourceRule> applicable = [];
-            foreach (var rule in configured)
-            {
-                // Validate even rules for other ports, so unsupported dependencies are not silently ignored.
-                var source = CompileSource(rule);
-                if (rule is not ServiceFilterRule transport
-                    || transport.Service.Port == service.Port && transport.Service.Protocol.HasFlag(service.Protocol))
-                    applicable.Add(source);
-            }
-            var permits = applicable.Where(r => r.Type == FilterRuleType.Must).ToArray();
-            var denies = applicable.Where(r => r.Type == FilterRuleType.MustNot).ToArray();
-
+            List<IPAddressRange> ranges = [];
+            var policy = CompileGroup(rules, service, ranges);
+            bool positive = policy.Any(r => r.Type is FilterRuleType.Must or FilterRuleType.May);
             List<FirewallRule> result = [];
+
             foreach (var local in localAddresses.Distinct())
             {
                 int bytes = local.GetAddressBytes().Length;
                 BigInteger end = BigInteger.One << (bytes * 8);
-                var any = new IPAddressRange(Address(BigInteger.Zero, bytes), Address(end - 1, bytes));
-
-                // PacketRuleFilter requires a Must match if any Must exists in the group,
-                // even when the Must describes another service.
-                if (configured.Any(r => r.Type == FilterRuleType.Must))
-                    result.Add(new(local, service, any, FirewallAction.Block, FirewallPriority.Default));
+                if (positive)
+                    result.Add(new(local, service, new(Address(0, bytes), Address(end - 1, bytes)),
+                        FirewallAction.Block, FirewallPriority.Default));
 
                 SortedSet<BigInteger> boundaries = [BigInteger.Zero, end];
-                foreach (var range in applicable.SelectMany(r => r.Sources.Concat(r.Exclusions))
-                    .Where(r => r.Begin.AddressFamily == local.AddressFamily))
+                foreach (var range in ranges.Where(r => r.Begin.AddressFamily == local.AddressFamily))
                 {
                     boundaries.Add(Number(range.Begin));
                     boundaries.Add(Number(range.End) + 1);
                 }
                 var points = boundaries.ToArray();
 
-                // Keep the positive source ranges intact instead of permitting the inverse of each exclusion.
-                foreach (var range in SelectRanges(points, bytes, source => permits.Any(r => r.Includes(source))))
-                    result.Add(new(local, service, range, FirewallAction.Permit, FirewallPriority.Permit));
+                // A selected service with no predicates still supplies an allowance.
+                if (positive || policy.Length == 0)
+                    foreach (var range in SelectRanges(points, bytes, ip => Includes(policy, ip)))
+                        result.Add(new(local, service, range, FirewallAction.Permit, FirewallPriority.Permit));
 
-                // Only the exclusions left after considering ALL alternative permits become vetoes.
-                // Independent MustNot predicates always veto; their own nested exceptions remain local.
-                foreach (var range in SelectRanges(points, bytes, source =>
-                    denies.Any(r => r.Matches(source))
-                    || permits.Any(r => r.Includes(source)) && !permits.Any(r => r.Matches(source))))
+                foreach (var range in SelectRanges(points, bytes, ip =>
+                    policy.Any(r => r.Type == FilterRuleType.MustNot && r.Matches(ip))
+                    || positive && Includes(policy, ip) && !Matches(policy, ip)))
                     result.Add(new(local, service, range, FirewallAction.Block, FirewallPriority.Deny));
             }
-
             return [.. result.Distinct()];
         }
 
-        private sealed record SourceRule(FilterRuleType Type, IPAddressRange[] Sources,
-            IPAddressRange[] Exclusions, bool Restricted)
-        {
-            internal bool Includes(IPAddress source) => !Restricted || Sources.Any(r => r.Contains(source));
-            internal bool Matches(IPAddress source) => Includes(source) && !Exclusions.Any(r => r.Contains(source));
-        }
+        private sealed record SourceRule(FilterRuleType Type, Func<IPAddress, bool> Includes, Func<IPAddress, bool> Matches);
 
-        private static SourceRule CompileSource(PacketFilterRule rule)
-        {
-            if (rule is HostFilterRule host)
-                return new(rule.Type, Ranges(host).ToArray(), [], true);
+        private static SourceRule[] CompileGroup(FilterRule[] rules, IPService service, List<IPAddressRange> ranges)
+            => rules.Select(rule => CompileSource(rule, service, ranges)).OfType<SourceRule>().ToArray();
 
-            if (rule is ServiceFilterRule transport)
+        private static SourceRule? CompileSource(FilterRule rule, IPService service, List<IPAddressRange> ranges)
+        {
+            if (!Enum.IsDefined(rule.Type))
+                throw new NotSupportedException($"Unknown filter operator {rule.Type}.");
+
+            // Payload policy remains in the application filter, not the system firewall.
+            if (rule.Needs<IIPServicePayloadFilterContext>())
+                return null;
+            if (rule.Needs<IICMPFilterContext>())
+                return new(rule.Type, _ => false, _ => false);
+
+            IPAddressRange[] sources;
+            switch (rule)
             {
-                var hosts = transport.HostRules.Select(h => (h.Type, Ranges: Ranges(h).ToArray())).ToArray();
-                return new(rule.Type,
-                    [.. hosts.Where(h => h.Type == FilterRuleType.Must).SelectMany(h => h.Ranges)],
-                    [.. hosts.Where(h => h.Type == FilterRuleType.MustNot).SelectMany(h => h.Ranges)],
-                    hosts.Any(h => h.Type == FilterRuleType.Must));
+                case StaticHostFilterRule host:
+                    sources = host.Addresses.Select(ip => new IPAddressRange(ip)).ToArray();
+                    break;
+                case StaticHostRangeFilterRule range:
+                    sources = [range.Range];
+                    break;
+                case ServiceFilterRule transport:
+                    var children = CompileGroup(transport.HostRules, service, ranges);
+                    bool applies = transport.Service == service;
+                    return new(rule.Type, ip => applies && Includes(children, ip), ip => applies && Matches(children, ip));
+                case EveryHostFilterRule every when every.GetType() == typeof(EveryHostFilterRule):
+                    var hosts = CompileGroup(every.HostRules, service, ranges);
+                    return new(rule.Type, ip => Includes(hosts, ip), ip => Matches(hosts, ip));
+                default:
+                    throw new NotSupportedException($"Firewall prototype requires static address/service predicates, not {rule.GetType().Name}.");
             }
-
-            throw new NotSupportedException($"Firewall prototype cannot project {rule.GetType().Name}.");
+            ranges.AddRange(sources);
+            bool Contains(IPAddress ip) => sources.Any(range => range.Contains(ip));
+            return new(rule.Type, Contains, Contains);
         }
+
+        private static bool Includes(SourceRule[] rules, IPAddress ip)
+            => rules.Where(r => r.Type == FilterRuleType.Must).All(r => r.Includes(ip))
+                && (!rules.Any(r => r.Type == FilterRuleType.May) || rules.Any(r => r.Type == FilterRuleType.May && r.Includes(ip)));
+
+        private static bool Matches(SourceRule[] rules, IPAddress ip)
+            => rules.Where(r => r.Type == FilterRuleType.Must).All(r => r.Matches(ip))
+                && (!rules.Any(r => r.Type == FilterRuleType.May) || rules.Any(r => r.Type == FilterRuleType.May && r.Matches(ip)))
+                && !rules.Any(r => r.Type == FilterRuleType.MustNot && r.Matches(ip));
 
         private static IEnumerable<IPAddressRange> SelectRanges(BigInteger[] points, int bytes, Func<IPAddress, bool> matches)
         {
@@ -103,9 +111,7 @@ namespace MadWizard.Desomnia.Firewall
             for (int i = 0; i < points.Length - 1; i++)
             {
                 bool selected = matches(Address(points[i], bytes));
-                if (selected)
-                    start ??= points[i];
-
+                if (selected) start ??= points[i];
                 if (start is BigInteger first && (!selected || i == points.Length - 2))
                 {
                     var last = (selected ? points[i + 1] : points[i]) - 1;
@@ -114,13 +120,6 @@ namespace MadWizard.Desomnia.Firewall
                 }
             }
         }
-
-        private static IEnumerable<IPAddressRange> Ranges(HostFilterRule rule) => rule switch
-        {
-            StaticHostFilterRule host => host.Addresses.Select(ip => new IPAddressRange(ip)),
-            StaticHostRangeFilterRule range => [range.Range],
-            _ => throw new NotSupportedException($"Firewall prototype requires static source addresses, not {rule.GetType().Name}.")
-        };
 
         private static BigInteger Number(IPAddress ip) => new(ip.GetAddressBytes(), isUnsigned: true, isBigEndian: true);
 

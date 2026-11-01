@@ -36,15 +36,17 @@ namespace MadWizard.Desomnia.Network.Naming
             {
                 field = value;
 
-                Properties = new Dictionary<string, string>();
+                Properties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
                 foreach (var text in value ?? [])
                 {
-                    if (text.Split('=') is [var key, var val])
+                    if (text.Split('=', 2) is [var key, var val])
                     {
                         Properties[key] = val;
                     }
                 }
+
+                TextChanged?.Invoke(this, EventArgs.Empty);
             }
         } = null;
 
@@ -94,6 +96,7 @@ namespace MadWizard.Desomnia.Network.Naming
         public event EventHandler<ServiceInstanceAddressEventArgs>? AddressAdded;
         public event EventHandler<ServiceInstanceAddressRemovedEventArgs>? AddressRemoved;
         public event EventHandler<ServiceInstanceRemovedEventArgs>? Removed;
+        public event EventHandler? TextChanged;
 
         internal bool AddAddress(IPAddress ip, TimeSpan ttl)
         {

@@ -1,10 +1,8 @@
-using MadWizard.Desomnia.Network.Configuration.Filter;
 using MadWizard.Desomnia.Network.Configuration.Options;
 using MadWizard.Desomnia.Network.Handoff.Registration;
 using MadWizard.Desomnia.Network.Naming.Options;
 using MadWizard.Desomnia.Network.Neighborhood;
 using Makaretu.Dns;
-using NetTools;
 using System.Net.NetworkInformation;
 
 namespace MadWizard.Desomnia.Network.SleepProxy.Registration
@@ -65,55 +63,6 @@ namespace MadWizard.Desomnia.Network.SleepProxy.Registration
             Password = owner.Password;
 
             RequestedLease = lease.Duration;
-        }
-
-        internal IEnumerable<EdnsOption> Options
-        {
-            get
-            {
-                yield return new EdnsOwnerOption
-                {
-                    Version = Version,
-                    Sequence = Sequence,
-                    PrimaryMac = PhysicalAddress,
-                    WakeupMac = VirtualAddress,
-                    Password = Password,
-                };
-
-                yield return new EdnsLeaseOption { Duration = RequestedLease };
-
-                foreach (var service in Services)
-                {
-                    // The friendly service name travels privately between Desomnia peers, not as a TXT
-                    // attribute a third-party proxy would re-advertise on the link.
-                    yield return new EdnsServiceInfoOption
-                    {
-                        ServiceDomainName = service.Service.LocalDomainName,
-                        Name = service.Name,
-                    };
-
-                    var option = new EdnsServiceFilterOption { ServiceDomainName = service.Service.LocalDomainName };
-
-                    foreach (var host in service.HostFilterRule)
-                    {
-                        if (host.IsDynamic)
-                            option.Filters.Add(new DynamicHostFilterEntry   { Type = host.Type, Name = host.Name! });
-                        else foreach(var ip in host.IPAddresses)
-                            option.Filters.Add(new StaticHostFilterEntry    { Type = host.Type, Address = ip });
-                    }
-
-                    foreach (var range in service.HostRangeFilterRule)
-                    {
-                        if (range is LocalRangeFilterRuleInfo)
-                            option.Filters.Add(new LocalRangeFilterEntry    { Type = range.Type });
-                        else if (range.AddressRange is IPAddressRange addressRange)
-                            option.Filters.Add(new StaticRangeFilterEntry   { Type = range.Type, Range = addressRange });
-                    }
-
-                    if (option.Filters.Count > 0)
-                        yield return option;
-                }
-            }
         }
 
         /// <summary>

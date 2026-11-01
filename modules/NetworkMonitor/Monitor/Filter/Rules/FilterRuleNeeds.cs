@@ -11,13 +11,17 @@ namespace MadWizard.Desomnia.Network.Monitor.Filter.Rules
         public bool IPTraffic       { get; }
         public bool ServicePayload  { get; }
 
-        public FilterRuleNeeds(IEnumerable<FilterRule> rules)
+        public FilterRuleNeeds(ReadOnlySpan<FilterRule> rules)
         {
-            May             = rules.Any(rule => rule.Type == FilterRuleType.May);
-            Must            = rules.Count(rule => rule.Type == FilterRuleType.Must);
+            foreach (var rule in rules)
+            {
+                May |= rule.Type == FilterRuleType.May;
+                if (rule.Type == FilterRuleType.Must)
+                    Must++;
 
-            IPTraffic       = rules.Any(rule => rule.Needs<IIPFilterContext>());
-            ServicePayload  = rules.Any(rule => rule.Needs<IIPServicePayloadFilterContext>());
+                IPTraffic |= rule.Needs<IIPFilterContext>();
+                ServicePayload |= rule.Needs<IIPServicePayloadFilterContext>();
+            }
         }
     }
 }

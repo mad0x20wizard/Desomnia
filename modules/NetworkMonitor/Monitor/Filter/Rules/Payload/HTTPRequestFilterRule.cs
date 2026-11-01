@@ -2,9 +2,13 @@
 
 namespace MadWizard.Desomnia.Network.Filter.Rules
 {
-    public class HTTPRequestFilterRule : FilterRule<IHTTPFilterContext, HTTPRequestFilterRule>
+    public class HTTPRequestFilterRule : CompoundFilterRule<IHTTPFilterContext>
     {
-        public required HTTPRequestPattern Pattern { get; init; }
+        protected override FilterRule[] Rules => field ??= [.. HostRules, .. RequestRules];
+
+        public required HostFilterRule[]        HostRules       { get; init; }
+        public required HTTPRequestFilterRule[] RequestRules    { get; init; }
+        public required HTTPRequestPattern      Pattern         { get; init; }
 
         public override bool Matches(IHTTPFilterContext context)
         {

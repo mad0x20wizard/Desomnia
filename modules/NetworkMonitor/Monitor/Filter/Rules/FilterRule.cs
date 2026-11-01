@@ -13,7 +13,7 @@ namespace MadWizard.Desomnia.Network.Filter.Rules
         public abstract bool TryMatch(IFilterContext context, out bool matches);
 
         // Resolve the whole rule set before requesting data so definitive rejections take precedence.
-        protected internal static bool MatchesRules(IEnumerable<FilterRule> rules, IFilterContext context, FilterRuleNeeds needs)
+        protected internal static bool MatchesRules<R>(ReadOnlySpan<R> rules, IFilterContext context, FilterRuleNeeds needs) where R : FilterRule
         {
             bool pending = false;
             bool pendingMay = false;
@@ -100,21 +100,15 @@ namespace MadWizard.Desomnia.Network.Filter.Rules
         public abstract bool Matches(T context);
     }
 
-    public abstract class FilterRule<T, R> : FilterRule<T> where T : IFilterContext where R : FilterRule
+    public abstract class CompoundFilterRule<T> : FilterRule<T> where T : IFilterContext
     {
-        readonly FilterRuleNeeds _needs;
+        private FilterRuleNeeds? _needs;
 
-        public required IEnumerable<R> Rules
-        {
-            get; init
-            {
-                _needs = new(field = value);
-            }
-        }
+        protected abstract FilterRule[] Rules { get; }
 
         public override bool Matches(T context)
         {
-            return MatchesRules(Rules, context, _needs);
+            return MatchesRules(Rules, context, _needs ??= new(Rules));
         }
     }
 }

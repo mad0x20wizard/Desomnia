@@ -30,7 +30,7 @@ namespace MadWizard.Desomnia.Network.Context
                         .AsSelf();
 
                     // add static service filters
-                    reg.WithProperty(TypedParameter.From<IEnumerable<ServiceFilterRule>>(
+                    reg.WithProperty(TypedParameter.From<ServiceFilterRule[]>(
                         [.. CreateStaticFilterRules(dynamicRange.ServiceFilterRule)]
                     ));
                 }
@@ -52,7 +52,7 @@ namespace MadWizard.Desomnia.Network.Context
                 foreach (var service in filter)
                 {
                     // Only protocol, port and rule type apply here; no nested host or payload filters.
-                    yield return new ServiceFilterRule { Service = service, Type = filter.Type, Rules = [] };
+                    yield return new ServiceFilterRule { Service = service, Type = filter.Type, HostRules = [] };
                 }
             }
         }

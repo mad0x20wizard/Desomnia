@@ -3,7 +3,7 @@ using System.Net;
 
 namespace MadWizard.Desomnia.Network.SleepProxy
 {
-    internal class SleepProxyService(ushort port) : NetworkService("SleepProxy", new IPService(IPProtocol.UDP, port))
+    public class SleepProxyService(ushort port) : NetworkService("SleepProxy", new IPService(IPProtocol.UDP, port))
     {
         public override string ServiceName => "sleep-proxy";
 
