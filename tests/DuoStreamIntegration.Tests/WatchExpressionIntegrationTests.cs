@@ -322,7 +322,7 @@ public sealed class WatchExpressionIntegrationTests
         CreateProcessWatch = _ => throw new InvalidOperationException("No process resources configured."),
     };
 
-    private sealed class TestNetworkServiceWatch() : NetworkServiceWatch(new SunshineService("Player", 47989))
+    private sealed class TestNetworkServiceWatch() : NetworkServiceWatch(new SunshineService("Player", 47989) { Properties = new Dictionary<string, string>() })
     {
         public bool HasTraffic { get; set; }
 

@@ -18,7 +18,7 @@ namespace MadWizard.Desomnia.Service.Duo
         {
             Name = name;
             Settings = settings;
-            Service = new SunshineService(Name, Settings.Port);
+            Service = new SunshineService(Name, Settings.Port) { Properties = new Dictionary<string, string>() };
             Info = info;
 
             Event(nameof(Demand)).AddAction(info.OnDemand);

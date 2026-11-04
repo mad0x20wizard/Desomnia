@@ -150,9 +150,9 @@ public class RuleFilterTests
     {
         var host = new StaticHostFilterRule { Type = FilterRuleType.Must, Addresses = [Peer] };
         var service = new ServiceFilterRule { Type = FilterRuleType.Must, Service = new(IPProtocol.TCP, 80),
-            Rules = [host, new StaticHostFilterRule { Type = FilterRuleType.May, Addresses = [Watched] }] };
+            HostRules = [host, new StaticHostFilterRule { Type = FilterRuleType.May, Addresses = [Watched] }] };
         Assert.True(new RuleFilter([host, service]).ShouldFilter(Service()));
-        service = new ServiceFilterRule { Type = FilterRuleType.Must, Service = new(IPProtocol.TCP, 80), Rules = [host] };
+        service = new ServiceFilterRule { Type = FilterRuleType.Must, Service = new(IPProtocol.TCP, 80), HostRules = [host] };
         Assert.False(new RuleFilter([host, service]).ShouldFilter(Service()));
     }
 

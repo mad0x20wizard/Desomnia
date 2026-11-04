@@ -36,7 +36,8 @@ public class CaptureOptionsTests
     }
 
     [Theory]
-    [InlineData("", 1, 30)]
+    [InlineData("", 3, 30)]
+    [InlineData("reassemble=\"IPv4\"", 1, 30)]
     [InlineData("reassemble=\"none\" reassembleTimeout=\"23s\"", 0, 23)]
     [InlineData("reassemble=\"IPv4|IPv6\" reassembleTimeout=\"2min\"", 3, 120)]
     [InlineData("reassemble=\"IPv4|IPv6|Passthrough\"", 7, 30)]
@@ -85,7 +86,7 @@ public class CaptureOptionsTests
         var defaults = Assert.IsType<BPFOptions>(configs[2].MakeBPFOptions());
         Assert.Null(defaults.Expression);
         Assert.Null(defaults.InstructionLimit);
-        Assert.Equal(ReassemblyProtocol.IPv4, configs[2].MakeReassemblyOptions().Protocol);
+        Assert.Equal(ReassemblyProtocol.IPv4 | ReassemblyProtocol.IPv6, configs[2].MakeReassemblyOptions().Protocol);
     }
 
     private static IList<NetworkMonitorConfig> Read(string monitors)

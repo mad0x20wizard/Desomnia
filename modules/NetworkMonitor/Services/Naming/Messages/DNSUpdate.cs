@@ -1,4 +1,4 @@
-﻿using MadWizard.Desomnia.Network.Datagram;
+﻿using MadWizard.Desomnia.Network.Capture;
 using MadWizard.Desomnia.Network.Naming.Options;
 using Makaretu.Dns;
 
@@ -6,7 +6,7 @@ namespace MadWizard.Desomnia.Network.Naming
 {
     public class DNSUpdate : DNSQuery
     {
-        internal DNSUpdate(DatagramPacket packet, Message message) : base(packet, message)
+        internal DNSUpdate(INetworkCapture capture, Message message) : base(capture, message)
         {
             Response = new Message { Id = message.Id, QR = true, Opcode = MessageOperation.Update };
         }

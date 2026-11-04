@@ -25,6 +25,8 @@
 //  6. Enum values accept "|"-separated flags and dashed member names, TimeSpan values accept
 //     friendly formats like "90s", "5min", "7 days" and ISO 8601 durations (replaces the
 //     provider's AddEnumAttribute registrations and blanket attribute rewriting).
+//  7. ConfigurationObject types (including marked interfaces) bind through properties,
+//     even when they also implement a collection interface for programmatic use.
 //
 // The public methods are plain static methods (not extension methods) to avoid ambiguity
 // with the stock Microsoft.Extensions.Configuration.ConfigurationBinder extensions.
@@ -408,6 +410,12 @@ namespace MadWizard.Desomnia.Configuration.Binding
                 }
 
                 Debug.Assert(bindingPoint.Value is not null);
+
+                if (ConfigurationObjectAttribute.IsDefinedOn(type))
+                {
+                    BindProperties(bindingPoint.Value, config, options, constructorParameters);
+                    return;
+                }
 
                 // At this point we know that we have a non-null bindingPoint.Value, we just have to populate the items
                 // using the IDictionary<> or ICollection<> interfaces, or properties using reflection.

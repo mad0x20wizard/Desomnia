@@ -1,4 +1,4 @@
-using Autofac;
+﻿using Autofac;
 using MadWizard.Desomnia.Network.Capture;
 using MadWizard.Desomnia.Network.Configuration.Options;
 using MadWizard.Desomnia.Network.Demand;
@@ -56,12 +56,11 @@ namespace MadWizard.Desomnia.Network.Tests
 
         private static TestWatch CreateWatch(NetworkDevice device, params FilterRule[] rules)
         {
-            var network = new NetworkSegment
+            var network = new NetworkSegment()
             {
                 Logger = NullLogger<NetworkSegment>.Instance,
                 Device = device,
-                LocalRange = null!,
-                Ranges = null!
+                LocalRange = null!
             };
 
             var builder = new ContainerBuilder();
@@ -138,7 +137,7 @@ namespace MadWizard.Desomnia.Network.Tests
 
         private static NetworkServiceWatch AddService(TestWatch watch, IPProtocol protocol, params FilterRule[] rules)
         {
-            var service = new NetworkServiceWatch(new NetworkService("SMB", new(protocol, 445)))
+            var service = new NetworkServiceWatch(new NetworkService("SMB", new(protocol, 445)) { Properties = new Dictionary<string, string>() })
             {
                 Filter = new Lazy<IFilter>(() => new RuleFilter(watch.Filter.Value.Rules.Concat(rules).ToArray())),
                 Parser = new DefaultFilterContextParser()
@@ -178,9 +177,9 @@ namespace MadWizard.Desomnia.Network.Tests
         {
             using var watch = CreateWatch(new StaticHostFilterRule { Type = FilterRuleType.MustNot, Addresses = [WatchedIP] });
 
-            IEnumerable<HostFilterRule> hostRules = [new StaticHostFilterRule { Type = FilterRuleType.Must, Addresses = [PeerIP] }];
+            HostFilterRule[] hostRules = [new StaticHostFilterRule { Type = FilterRuleType.Must, Addresses = [PeerIP] }];
 
-            var service = AddService(watch, protocol, hostRules.ToArray());
+            var service = AddService(watch, protocol, hostRules);
 
             watch.ReportNetworkTraffic(Packet(direction, protocol, peer: IPAddress.Parse("192.0.2.30")), direction);
             Assert.Empty(watch.Inspect(Interval));

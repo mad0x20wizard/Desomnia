@@ -1,6 +1,6 @@
-﻿using Autofac;
+using Autofac;
 using Autofac.Core.Resolving.Pipeline;
-using MadWizard.Desomnia.Network.Handoff.Registration;
+using MadWizard.Desomnia.Network.Configuration.Services;
 using MadWizard.Desomnia.Network.Middleware;
 using MadWizard.Desomnia.Network.Neighborhood;
 using MadWizard.Desomnia.Network.Watch;
@@ -10,11 +10,11 @@ namespace MadWizard.Desomnia.NetworkSession
 {
     public sealed class SMBHandoffRegistration : HandoffServiceRegistration
     {
-        protected override IEnumerable<HandoffServiceInfo> HandoffServices(ResolveRequestContext context, LocalHostWatch watch)
+        protected override IEnumerable<WatchedServiceInfo> HandoffServices(ResolveRequestContext context, LocalHostWatch watch)
         {
             if (context.ResolveOptional<NetworkSessionMonitor>() is not null && watch.Host is LocalHost)
             {
-                yield return new HandoffServiceInfo(watch.AdvertiseOptions)
+                yield return new WatchedServiceInfo
                 {
                     Name = "SMB",
                     ServiceName = "smb",

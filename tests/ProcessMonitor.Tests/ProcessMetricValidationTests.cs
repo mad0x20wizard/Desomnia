@@ -40,12 +40,7 @@ namespace MadWizard.Desomnia.Processes.Tests
             builder.RegisterInstance(new FakeMetricSupport(supported, shared)).As<IProcessMetricSupport>();
             builder.RegisterInstance(manager ?? new FakeProcessSource()).As<IProcessManager>();
 
-            builder.ComponentRegistryBuilder.Registered += (sender, args) =>
-            {
-                if (args.ComponentRegistration.IsLimitedTo<ProcessWatch>())
-                    args.ComponentRegistration.PipelineBuilding += (_, pipeline) =>
-                        pipeline.Use(new ProcessMetricWatchBuilder());
-            };
+            builder.RegisterMiddleware<ProcessWatch>(new ProcessMetricWatchBuilder());
 
             builder.RegisterType<PatternProcessWatch>().PropertiesAutowired().AsSelf();
 

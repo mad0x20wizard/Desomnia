@@ -1,4 +1,4 @@
-using MadWizard.Desomnia.Network.Capture;
+﻿using MadWizard.Desomnia.Network.Capture;
 using MadWizard.Desomnia.Network.Configuration.Options;
 using MadWizard.Desomnia.Network.Demand;
 using MadWizard.Desomnia.Network.Demand.Detector;
@@ -58,8 +58,7 @@ namespace MadWizard.Desomnia.Network.Tests
         {
             Logger = NullLogger<NetworkSegment>.Instance,
             Device = null!,
-            LocalRange = null!,
-            Ranges = null!
+            LocalRange = null!
         };
 
         private static EthernetPacket CreateTCPPacket(bool synchronize, byte[] payload)
@@ -158,7 +157,7 @@ namespace MadWizard.Desomnia.Network.Tests
                 Parser = new DefaultFilterContextParser(), Filter = new(() => new RuleFilter([]))
             };
             var serviceWatch = new NetworkServiceWatch(
-                new NetworkService("SMB", new(IPProtocol.TCP, 445)))
+                new NetworkService("SMB", new(IPProtocol.TCP, 445)) { Properties = new Dictionary<string, string>() })
                 { Filter = new(() => new RuleFilter([])), Parser = new DefaultFilterContextParser() };
             var monitor = new NetworkMonitor
             {
@@ -294,7 +293,7 @@ namespace MadWizard.Desomnia.Network.Tests
         public void ServiceUsageHandlerDoesNotEnableExternalDemand()
         {
             var watch = new NetworkServiceWatch(
-                new NetworkService("SMB", new(IPProtocol.TCP, 445)))
+                new NetworkService("SMB", new(IPProtocol.TCP, 445)) { Properties = new Dictionary<string, string>() })
                 { Filter = new(() => new RuleFilter([])), Parser = new DefaultFilterContextParser() };
             var trigger = new EthernetCapture(CreateTCPPacket(synchronize: true, []));
 
@@ -330,7 +329,7 @@ namespace MadWizard.Desomnia.Network.Tests
                 DemandOptions = new() { Parallel = 1, Timeout = TimeSpan.FromSeconds(30) },
                 Parser = parser, Filter = new(() => new RuleFilter([]))
             };
-            var service = new NetworkServiceWatch(new NetworkService("HTTP", new(IPProtocol.TCP, 445)))
+            var service = new NetworkServiceWatch(new NetworkService("HTTP", new(IPProtocol.TCP, 445)) { Properties = new Dictionary<string, string>() })
             {
                 Parser = parser, Filter = new(() => new RuleFilter([]))
             };

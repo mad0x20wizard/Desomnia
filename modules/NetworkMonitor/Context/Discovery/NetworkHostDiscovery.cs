@@ -1,4 +1,4 @@
-﻿using Autofac;
+using Autofac;
 using Autofac.Core;
 using MadWizard.Desomnia.Network.Configuration.Hosts;
 using MadWizard.Desomnia.Network.Manager;
@@ -91,18 +91,15 @@ namespace MadWizard.Desomnia.Network.Context
 
         internal List<NetworkHostContext> CreateDynamicFilterHosts(params FilterContext[] contexts)
         {
-            static IEnumerable<FilterContext> WithChildContexts(IEnumerable<FilterContext> contexts, bool onlyChildren = false)
+            static IEnumerable<FilterContext> WithChildContexts(IEnumerable<FilterContext> contexts)
             {
-                foreach (var context in contexts)
+                foreach (var context in contexts.ToArray())
                 {
-                    if (!onlyChildren)
-                    {
-                        yield return context;
-                    }
+                    yield return context;
 
                     if (context is IEnumerable<FilterContext> parent)
                     {
-                        foreach (var ctx in WithChildContexts(parent, true))
+                        foreach (var ctx in WithChildContexts(parent))
                         {
                             yield return ctx;
                         }
@@ -112,7 +109,7 @@ namespace MadWizard.Desomnia.Network.Context
 
             if (contexts.Length == 0)
             {
-                contexts = [this, .. _knockContexts];
+                contexts = [this, .. _rangeContexts];
             }
 
             List<NetworkHostContext> created = [];

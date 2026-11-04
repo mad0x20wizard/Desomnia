@@ -1,21 +1,61 @@
-using MadWizard.Desomnia.Network.Datagram;
+using MadWizard.Desomnia.Network.Capture;
+using MadWizard.Desomnia.Network.Device;
 using MadWizard.Desomnia.Network.Naming.Options;
+using MadWizard.Desomnia.Network.Neighborhood;
 using Makaretu.Dns;
 using Microsoft.Extensions.Logging;
 using PacketDotNet;
+using System.Buffers.Binary;
+using System.Net;
 using System.Net.Sockets;
 
 namespace MadWizard.Desomnia.Network.Naming
 {
-    public abstract class DNSService(ushort port, string? realm = null) : DatagramService(port, realm)
+    public abstract class DNSService(ushort port, string? realm = null) : INetworkService
     {
-        protected override void ProcessDatagram(DatagramPacket datagram)
+        public required ILogger<DNSService> WireLogger { protected get; init; }
+
+        public required NetworkDevice   Device  { internal get; init; }
+        public required NetworkSegment  Network { protected get; init; }
+
+        protected ushort  Port  => port;
+        protected string? Realm => realm;
+
+        public virtual Task Startup() => Task.CompletedTask;
+        public virtual Task Resume() => Task.CompletedTask;
+        public virtual Task Shutdown(NetworkShutdownReason reason) => Task.CompletedTask;
+
+        void INetworkService.ProcessCapture(INetworkCapture capture)
         {
+            using var scope = WireLogger.BeginRealmScope(realm);
+
+            if (!Device.HasSentPacket(capture.SourcePhysicalAddress))
+            {
+                if (capture.TargetEndPoint is IPServiceEndPoint { Protocol: IPProtocol.UDP, Port: var targetPort })
+                    if (targetPort == port && capture.PayloadLength > 0)
+                        ProcessDatagram(capture);
+            }
+        }
+
+        private void ProcessDatagram(INetworkCapture capture)
+        {
+            var payload = capture.PayloadData;
+
             try
             {
-                var message = (Message)new Message().Read(datagram.Payload);
+                var message = (Message)new Message().Read(payload);
 
-                ProcessMessage(datagram, message);
+                ProcessMessage(capture, message);
+            }
+            catch (FormatException ex) when (payload.Length >= 12 && (payload[2] & 0xF8) == 0x28)
+            {
+                // A private option can reject its version while DNS is still being decoded.
+                // The header is sufficient to send the ordinary UPDATE format-error response.
+                var request = new Message { Id = BinaryPrimitives.ReadUInt16BigEndian(payload), Opcode = MessageOperation.Update };
+                var update = new DNSUpdate(capture, request);
+                update.AnswerWithError(MessageStatus.FormatError);
+                WireLogger.LogDebug(ex, "Rejected malformed DNS UPDATE on port {Port}.", Port);
+                RespondTo(update);
             }
             catch (Exception ex)
             {
@@ -23,7 +63,7 @@ namespace MadWizard.Desomnia.Network.Naming
             }
         }
 
-        protected virtual void ProcessMessage(DatagramPacket source, Message message)
+        protected virtual void ProcessMessage(INetworkCapture source, Message message)
         {
             try
             {
@@ -58,11 +98,8 @@ namespace MadWizard.Desomnia.Network.Naming
         protected virtual void ProcessResponse(Message message) { }
 
         /// <summary>
-        /// Sends the accumulated answers for <paramref name="query"/> back to the link -- out the
-        /// same inlet the query came in: via the OS socket, or as a crafted frame. A crafted reply
-        /// is multicast to the all-mDNS group; but when the query may be answered by sendUnicast
-        /// (every question has the QU bit set) or a debugger is attached, it is sent straight back
-        /// to the querier instead.
+        /// Sends the accumulated answers back to the querier as a crafted frame.
+        /// Multicast DNS adjusts the destination in <see cref="RespondWith"/> when required.
         /// </summary>
         protected void RespondTo(DNSQuery query)
         {
@@ -70,9 +107,6 @@ namespace MadWizard.Desomnia.Network.Naming
 
             try
             {
-                if (query.Packet.TryRespond(query.Response.ToByteArray()))
-                    return;
-
                 IPPacket ip = query.SourceIPAddress.AddressFamily == AddressFamily.InterNetwork
                     ? new IPv4Packet(query.TargetIPAddress, query.SourceIPAddress) { TimeToLive = 255 }
                     : new IPv6Packet(query.TargetIPAddress, query.SourceIPAddress) { HopLimit = 255 };
@@ -103,13 +137,15 @@ namespace MadWizard.Desomnia.Network.Naming
         /// <summary>Register the sleep-proxy EDNS0 options codes used by the Bonjour Sleep Proxy registration that Makaretu doesn't know about.</summary>
         static DNSService()
         {
+            EdnsOptionRegistry.Register<EdnsPagingOption>();
+
             EdnsOptionRegistry.Register<EdnsLeaseOption>();
             EdnsOptionRegistry.Register<EdnsOwnerOption>();
 
-            EdnsOptionRegistry.Register<EdnsServiceInfoOption>();
-            EdnsOptionRegistry.Register<EdnsServiceFilterOption>();
-            
-            EdnsOptionRegistry.Register<EdnsPagingOption>();
+            EdnsOptionRegistry.Register<EdnsNetworkHostInfoOption>();
+            EdnsOptionRegistry.Register<EdnsNetworkRangeInfoOption>();
+            EdnsOptionRegistry.Register<EdnsNetworkServiceInfoOption>();
+            EdnsOptionRegistry.Register<EdnsNetworkServiceFilterOption>();
         }
     }
 }

@@ -1,11 +1,11 @@
-﻿using Autofac;
+using Autofac;
+using Autofac.Builder;
 using MadWizard.Desomnia.Events;
-using MadWizard.Desomnia.Network.Capture;
+using MadWizard.Desomnia.Network.Configuration.Filter;
 using MadWizard.Desomnia.Network.Configuration.Services;
 using MadWizard.Desomnia.Network.Neighborhood;
 using MadWizard.Desomnia.Network.Neighborhood.Options;
 using MadWizard.Desomnia.Network.Watch;
-using System.Net;
 
 namespace MadWizard.Desomnia.Network.Context
 {
@@ -24,39 +24,27 @@ namespace MadWizard.Desomnia.Network.Context
             {
                 RegisterService<NetworkService>(builder, info);
 
-                if (info is WatchedHTTPServiceInfo)
-                {
-                    RegisterServiceWatch<HTTPServiceWatch>(builder, info);
-                }
-                else
-                {
-                    RegisterServiceWatch<NetworkServiceWatch>(builder, info);
-                }
+                RegisterServiceWatch(builder, info);
 
-                RegisterFilters(builder, info);
+                bool needsPayload = RegisterFilters(builder, info);
+
+                RegisterServiceTrafficFilter(builder, [info], needsPayload);
             });
         }
 
-        protected void RegisterService<T>(ContainerBuilder builder, WatchedServiceInfo info) where T : NetworkService
+        protected virtual void RegisterService<T>(ContainerBuilder builder, WatchedServiceInfo info) where T : NetworkService
         {
-            var service = builder.RegisterType<T>().As<NetworkService>()
-                .WithParameter(TypedParameter.From(info.Name))
-                .WithParameter(TypedParameter.From<IPService>(info))
+            builder.RegisterType<T>().As<NetworkService>()
+                .OnPreparing(args => args.Parameters = [TypedParameter.From<ServiceInfo>(info)])
                 .SingleInstance()
                 .AsSelf();
-
-            if (info.ServiceName is string name)
-                service.WithProperty(nameof(NetworkService.ServiceName), name);
-            if (info.InstanceName is string instance)
-                service.WithProperty(nameof(NetworkService.InstanceName), instance);
-
-            // DNS-SD advertising attributes carried over from a Sleep Proxy registration.
-            service.WithProperty(nameof(NetworkService.Priority), info.Priority);
-            service.WithProperty(nameof(NetworkService.Weight), info.Weight);
-            service.WithProperty(nameof(NetworkService.Properties), info.Properties);
         }
 
-        protected void RegisterServiceWatch<T>(ContainerBuilder builder, WatchedServiceInfo info) where T : NetworkServiceWatch
+        protected virtual void RegisterServiceWatch(ContainerBuilder builder, WatchedServiceInfo info) =>
+            RegisterServiceWatch<NetworkServiceWatch>(builder, info);
+
+        protected IRegistrationBuilder<T, ConcreteReflectionActivatorData, SingleRegistrationStyle> RegisterServiceWatch<T>(
+            ContainerBuilder builder, WatchedServiceInfo info) where T : NetworkServiceWatch
         {
             var watch = builder.RegisterType<T>().As<NetworkServiceWatch>()
                 .WithProperty(TypedParameter.From(info.MakeAdvertiseOptions()))
@@ -73,26 +61,18 @@ namespace MadWizard.Desomnia.Network.Context
                 ((IEventSystem)args.Instance)[nameof(NetworkServiceWatch.Demand)].AddAction(info.OnDemand);
                 ((IEventSystem)args.Instance)[nameof(NetworkServiceWatch.Idle)].AddAction(info.OnIdle);
             });
+
+            return watch;
         }
 
-        protected void RegisterFilters(ContainerBuilder builder, WatchedServiceInfo info)
+        protected virtual bool RegisterFilters(ContainerBuilder builder, WatchedServiceInfo info)
         {
-            bool needsPayload = false;
+            var rules = info.ToArray();
 
-            RegisterHostFilters(builder, info.HostFilterRule);
-            RegisterHostRangeFilters(builder, info.HostRangeFilterRule);
+            if (rules.Any(rule => rule is ServiceFilterRuleInfo or PingFilterRuleInfo))
+                throw new ArgumentException("A selected service cannot declare transport or ping predicates.", nameof(info));
 
-            switch (info)
-            {
-                case WatchedHTTPServiceInfo http when info.Protocol is IPProtocol.TCP:
-                    RegisterHTTPRequestFilters(builder, http.RequestFilterRule, ref needsPayload);
-
-                    builder.RegisterType<HTTPFilterContextParser>().As<IFilterContextParser>().SingleInstance();
-
-                    break;
-            }
-
-            RegisterServiceTraffic(builder, [info], needsPayload);
+            return RegisterFilterRules(builder, rules);
         }
     }
 }

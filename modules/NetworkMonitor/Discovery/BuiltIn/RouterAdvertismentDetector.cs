@@ -54,7 +54,7 @@ namespace MadWizard.Desomnia.Network.Discovery.BuiltIn
                             });
                         }
 
-                        router.Addresses.Add(advertisement.IPAddress);
+                        router.DiscoveredAddresses.Add(advertisement.IPAddress);
                         router.ValidUntil = advertisement.ValidUntil;
                     }
                 }
@@ -70,7 +70,7 @@ namespace MadWizard.Desomnia.Network.Discovery.BuiltIn
 
                 try
                 {
-                    info.Name = await info.Addresses.First().LookupName() ?? info.Name;
+                    info.Name = await info.DiscoveredAddresses.First().LookupName() ?? info.Name;
 
                     // Lookup may take time. Do not recreate a known router or extend an expired advertisement.
                     if (IsKnownRouter(info) || info.ValidUntil <= DateTime.Now)
@@ -82,7 +82,7 @@ namespace MadWizard.Desomnia.Network.Discovery.BuiltIn
                 }
                 catch (Exception ex)
                 {
-                    Logger.LogError(ex, "Failed to create router from advertisement at {Address}", info.Addresses.First());
+                    Logger.LogError(ex, "Failed to create router from advertisement at {Address}", info.DiscoveredAddresses.First());
 
                     continue;
                 }
@@ -91,7 +91,7 @@ namespace MadWizard.Desomnia.Network.Discovery.BuiltIn
             }
         }
 
-        private bool IsKnownRouter(DiscoveredRouterInfo info) => Network[info.MAC] is NetworkRouter || info.Addresses.Any(ip => Network[ip] is NetworkRouter);
+        private bool IsKnownRouter(DiscoveredRouterInfo info) => Network[info.MAC] is NetworkRouter || info.DiscoveredAddresses.Any(ip => Network[ip] is NetworkRouter);
 
         void INetworkService.ProcessCapture(INetworkCapture packet)
         {
@@ -150,10 +150,10 @@ namespace MadWizard.Desomnia.Network.Discovery.BuiltIn
 
         private sealed class DiscoveredRouterInfo : NetworkRouterInfo
         {
-            internal HashSet<IPAddress> Addresses { get; } = [];
+            internal HashSet<IPAddress> DiscoveredAddresses { get; } = [];
             internal DateTime ValidUntil { get; set; }
 
-            public override IEnumerable<IPAddress> IPAddresses => Addresses;
+            public override IEnumerable<IPAddress> IPAddresses => DiscoveredAddresses;
         }
     }
 }

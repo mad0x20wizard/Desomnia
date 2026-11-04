@@ -20,10 +20,10 @@ namespace MadWizard.Desomnia.Service.Duo.Sunshine.Watch
                     .SingleInstance()
                     .AsSelf();
 
-                RegisterHostFilters(builder, instance.Info.HostFilterRule);
-                RegisterHostRangeFilters(builder, instance.Info.HostRangeFilterRule);
+                RegisterFilterRules(builder, instance.Info.HostFilterRule);
+                RegisterFilterRules(builder, instance.Info.HostRangeFilterRule);
 
-                RegisterServiceTraffic(builder, instance.Service);
+                RegisterServiceTrafficFilter(builder, instance.Service);
             });
         }
     }

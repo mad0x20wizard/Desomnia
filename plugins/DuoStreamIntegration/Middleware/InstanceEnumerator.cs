@@ -11,7 +11,7 @@ namespace MadWizard.Desomnia.Service.Duo.Middleware
         {
             var monitor = ctx.Resolve<DuoSessionMonitor>();
 
-            ctx.AddParameter(CreateEnumeratorWith(monitor));
+            ctx.AddTypedParameter(CreateEnumeratorWith(monitor));
 
             next(ctx);
         }

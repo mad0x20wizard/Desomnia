@@ -4,10 +4,16 @@ namespace MadWizard.Desomnia.Network.Neighborhood
 {
     public abstract class NetworkResource
     {
-        protected NetworkResource()
+        protected NetworkResource(string name)
         {
+            Name = name;
+
             SubscribeToSelfChanges();
         }
+
+        public virtual string Name { get; init; }
+
+        public required NetworkSegment Network { get; init; }
 
         public event EventHandler? Changed;
 

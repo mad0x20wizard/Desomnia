@@ -1,4 +1,5 @@
 using MadWizard.Desomnia.Configuration;
+using MadWizard.Desomnia.Network.Configuration.Filter;
 using MadWizard.Desomnia.Network.Configuration.Options;
 using MadWizard.Desomnia.Network.Configuration.Services;
 using System.Text;

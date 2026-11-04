@@ -1,7 +1,9 @@
 ﻿namespace MadWizard.Desomnia.Network.Configuration.Options
 {
-    public readonly struct SleepProxyOptions
+    public readonly struct SleepProxyOptions(AutoDiscoveryType auto)
     {
+        public bool AllowUnknownHosts => auto.HasFlag(AutoDiscoveryType.Host);
+
         public int          LeaseLimit              { get; init; }
 
         public TimeSpan     LeaseDurationMin        { get; init; }

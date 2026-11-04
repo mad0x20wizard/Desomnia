@@ -1,9 +1,6 @@
-﻿using Autofac;
+using Autofac;
 using MadWizard.Desomnia.Network.Configuration;
-using MadWizard.Desomnia.Network.Configuration.Filter;
-using MadWizard.Desomnia.Network.Configuration.Knocking;
-using MadWizard.Desomnia.Network.Filter.Rules;
-using MadWizard.Desomnia.Network.Knocking;
+using MadWizard.Desomnia.Network.Configuration.Hosts;
 using MadWizard.Desomnia.Network.Neighborhood;
 using MadWizard.Desomnia.Network.Neighborhood.Options;
 using Microsoft.Extensions.Logging;
@@ -13,129 +10,75 @@ namespace MadWizard.Desomnia.Network.Context
 {
     public partial class NetworkContext
     {
-        private void RegisterHostRanges(ContainerBuilder builder, NetworkMonitorConfig config)
+        private static void RegisterHostRangeDiscovery(ContainerBuilder builder, NetworkMonitorConfig config)
         {
-            builder.RegisterType<LocalNetworkRange>()
-                .SingleInstance()
-                .AsSelf();
-
-            foreach (var range in config.Ranges)
-            {
-                if (range is DynamicHostRangeInfo dynamicRange)
-                {
-                    // register dynamic ranges
-                    var reg = builder.RegisterType<NetworkServiceHostRange>()
-                        .Named<NetworkHostRange>(range.Name)
-                        .SingleInstance()
-                        .AsSelf();
-
-                    // add static service filters
-                    reg.WithProperty(TypedParameter.From<ServiceFilterRule[]>(
-                        [.. CreateStaticFilterRules(dynamicRange.ServiceFilterRule)]
-                    ));
-                }
-                else
-                {
-                    // register static ranges
-                    builder.RegisterType<NetworkHostRange>()
-                        .Named<NetworkHostRange>(range.Name)
-                        .SingleInstance()
-                        .AsSelf();
-                }
-            }
-        }
-
-        private static IEnumerable<ServiceFilterRule> CreateStaticFilterRules(IEnumerable<ServiceFilterRuleInfo> rules)
-        {
-            foreach (var filter in rules)
-            {
-                foreach (var service in filter)
-                {
-                    // Only protocol, port and rule type apply here; no nested host or payload filters.
-                    yield return new ServiceFilterRule { Service = service, Type = filter.Type, HostRules = [] };
-                }
-            }
+            builder.RegisterType<LocalNetworkRange>().SingleInstance();
         }
 
         internal async Task DiscoverHostRanges()
         {
             Logger.LogDebug("Discovering network host ranges...");
 
-            var janitor = Scope.Resolve<NetworkJanitor>();
+            var contexts = Config.Ranges.Select(CreateRangeContext).ToArray();
 
-            foreach (var config in Config.Ranges)
+            foreach (var context in contexts)
             {
-                var range = Scope.ResolveNamed<NetworkHostRange>(config.Name);
+                var config = context.Config;
+                var range = context.Range;
 
-                foreach (IPAddressRange address in config)
+                foreach (IPAddressRange address in config.AddressRanges)
                 {
-                    range.AddAddressRange(address, new IPAddressRangeOptions(IPAddressRangeFlags.Static)); // add static ranges
+                    range.AddAddressRange(address, new IPAddressRangeOptions(IPAddressRangeFlags.Static)); // add static adress ranges
                 }
 
                 foreach (var host in this.FindHostsByName(config.Host.Select(c => c.Name)))
                 {
-                    range.AddHostAddressRange(host); // add dynamic host ranges
+                    range.AddHostAddressRange(host); // add dynamic host address ranges
                 }
+            }
 
-                if (config is DynamicHostRangeInfo configDynamic)
+            // Providers may reference other ranges, so populate all memberships first.
+            foreach (var context in contexts)
+            {
+                try
                 {
-                    try
-                    {
-                        CreateKnockContext(configDynamic, range);
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.LogError(ex, $"DynamicHostRange '{configDynamic.Name}' could not be initialized.");
-                    }
+                    context.Activate(this);
                 }
-                else
+                catch (Exception ex)
                 {
-                    Logger.LogDebug("Created host range '{Name}'", config.Name);
+                    Logger.LogError(ex, $"HostRange '{context.Range.Name}' could not be initialized.");
                 }
-
-                janitor.WatchRange(range);
             }
         }
 
-        internal NetworkKnockContext CreateKnockContext(DynamicHostRangeInfo config, NetworkHostRange range)
+        internal NetworkRangeContext CreateRangeContext(NetworkHostRangeInfo config)
         {
-            var context = Scope.Resolve<NetworkKnockContext>(TypedParameter.From(range), TypedParameter.From(config));
+            if (this.FindRangeBy(config.Name) != null)
+                throw new ArgumentException($"Host range '{config.Name}' already exists on network '{Name}'.", nameof(config));
+
+            var context = Scope.Resolve<NetworkRangeContext>(TypedParameter.From(config));
+
+            _rangeContexts.Add(context);
+
+            context.Scope.CurrentScopeEnding += (sender, args) =>
+            {
+                _rangeContexts.Remove(context);
+
+                Logger.LogDebug("Removed host range '{Name}'", config.Name);
+            };
 
             try
             {
-                Scope.Resolve<NetworkJanitor>().WatchRange(range);
+                Scope.Resolve<NetworkJanitor>().WatchRange(context.Range);
 
-                if (context.ToArray() is { } stanzas) // disposal must not resolve from the ending scope
-                {
-                    var knocking = Scope.Resolve<KnockService>();
-
-                    context.Scope.CurrentScopeEnding += (sender, args) =>
-                    {
-                        foreach (var stanza in stanzas)
-                        {
-                            knocking.RemoveStanza(stanza);
-                        }
-
-                        _knockContexts.Remove(context);
-
-                        Logger.LogDebug("Removed dynamic host range '{Name}'", config.Name);
-                    };
-
-                    foreach (var stanza in stanzas)
-                    {
-                        knocking.AddStanza(stanza);
-                    }
-
-                    _knockContexts.Add(context);
-
-                    Logger.LogDebug("Created dynamic host range '{Name}'", config.Name);
-                }
+                Logger.LogDebug("Created host range '{Name}'", config.Name);
 
                 return context;
             }
             catch
             {
-                context.Dispose(); throw;
+                context.Dispose();
+                throw;
             }
         }
     }

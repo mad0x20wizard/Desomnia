@@ -18,6 +18,7 @@ namespace MadWizard.Desomnia.Network
         public required NetworkSegment Network { private get; init; }
 
         private readonly ConcurrentDictionary<NetworkHost, NetworkHostContext> _sweepableHosts = [];
+        private readonly ConcurrentDictionary<NetworkHostRange, NetworkRangeContext> _sweepableRanges = [];
         private readonly ConcurrentDictionary<NetworkHost, byte> _watchedHosts = [];
         private readonly ConcurrentDictionary<NetworkHostRange, byte> _watchedRanges = [];
         private readonly AsyncAutoResetEvent _cleanupChanged = new(false);
@@ -103,6 +104,19 @@ namespace MadWizard.Desomnia.Network
             _cleanupChanged.Set();
         }
 
+        internal void MakeRangeEligibleForSweeping(NetworkRangeContext context)
+        {
+            if (_sweepableRanges.TryAdd(context.Range, context))
+            {
+                context.Scope.CurrentScopeEnding += (_, _) =>
+                {
+                    _sweepableRanges.TryRemove(context.Range, out _);
+                    _cleanupChanged.Set();
+                };
+            }
+            WatchRange(context.Range);
+        }
+
         internal void MakeHostEligibleForSweeping(NetworkHostContext context)
         {
             if (_sweepableHosts.TryAdd(context.Host, context))
@@ -171,6 +185,13 @@ namespace MadWizard.Desomnia.Network
                 }
             }
 
+            foreach (var (range, context) in _sweepableRanges.ToArray())
+            {
+                if (range.IsReferencedByFilterRules) continue;
+                context.Dispose();
+                _sweepableRanges.TryRemove(range, out _);
+            }
+
             foreach (var ctx in _sweepableHosts.Values.ToArray())
             {
                 if (ctx.Host.IsReferencedByFilterRules || ctx.Host.Services.Any())
@@ -232,6 +253,7 @@ namespace MadWizard.Desomnia.Network
                 range.Changed -= Resource_CleanupChanged;
             _watchedRanges.Clear();
             _sweepableHosts.Clear();
+            _sweepableRanges.Clear();
         }
     }
 }

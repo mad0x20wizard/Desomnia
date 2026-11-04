@@ -99,9 +99,8 @@ namespace PacketDotNet
         public static bool IsIPUnicast(this Packet? packet) => IsIPUnicast(packet, out var _, out var _);
 
         /// <summary>
-        /// Whether this packet is a fragment of a larger IP datagram. Fragments cannot be interpreted
-        /// off the wire -- only the first carries the transport header -- so pcap-based consumers must
-        /// drop them; the OS socket inlet receives such datagrams kernel-reassembled instead.
+        /// Whether this packet has IP fragmentation headers. The capture pipeline reassembles
+        /// selected families before consumers interpret their complete transport payload.
         /// </summary>
         public static bool IsIPFragment(this Packet? packet)
         {

@@ -1,4 +1,4 @@
-using MadWizard.Desomnia.Network.Capture;
+﻿using MadWizard.Desomnia.Network.Capture;
 using Autofac;
 using MadWizard.Desomnia.Network.Configuration;
 using MadWizard.Desomnia.Network.Configuration.Hosts;
@@ -185,12 +185,13 @@ namespace MadWizard.Desomnia.Network.Tests
                 };
                 var live = DispatchProxy.Create<ILiveDevice, ReconfigurationLifecycleTests.NativeDevice>();
                 Device = new(NullLogger<NetworkDevice>.Instance, adapter, live) { Filters = [Solicitation] };
-                Network = new() { Logger = NullLogger<NetworkSegment>.Instance, Device = Device, LocalRange = null!, Ranges = null! };
+                Network = new() { Logger = NullLogger<NetworkSegment>.Instance, Device = Device, LocalRange = null! };
                 Detector = new(auto, new() { Timeout = Timeout })
                 {
                     Logger = NullLogger<RouterAdvertismentDetector>.Instance, Device = Device, Network = Network
                 };
                 var builder = new ContainerBuilder();
+                NetworkContext.RegisterServices(builder);
                 builder.RegisterGeneric(typeof(NullLogger<>)).As(typeof(ILogger<>));
                 builder.RegisterInstance(Network);
                 builder.RegisterInstance(Detector).As<IRouterDiscovery>();

@@ -1,4 +1,4 @@
-using Autofac;
+﻿using Autofac;
 using MadWizard.Desomnia.Configuration;
 using MadWizard.Desomnia.Configuration.Xml;
 using MadWizard.Desomnia.Network.Address;
@@ -97,10 +97,10 @@ public class DemandRequestMatchingTests
 
         public Fixture(int parallel = 8, int timeout = 1000)
         {
-            var network = new NetworkSegment
+            var network = new NetworkSegment()
             {
                 Logger = NullLogger<NetworkSegment>.Instance,
-                Device = null!, LocalRange = null!, Ranges = null!
+                Device = null!, LocalRange = null!
             };
             var host = new NetworkHost("target") { Network = network };
             var builder = new ContainerBuilder();
@@ -140,7 +140,7 @@ public class DemandRequestMatchingTests
             // A service-local parser is supplied to its watch; requests still use the host scope.
             var scope = Scope.BeginLifetimeScope(builder =>
                 builder.RegisterInstance<IFilterContextParser>(http ? new HTTPFilterContextParser() : new DefaultFilterContextParser()));
-            var watch = new NetworkServiceWatch(new NetworkService("service", new(protocol, port)))
+            var watch = new NetworkServiceWatch(new NetworkService("service", new(protocol, port)) { Properties = new Dictionary<string, string>() })
             {
                 Parser = scope.Resolve<IFilterContextParser>(),
                 Filter = new(() => new RuleFilter(rules ?? (http ? [new HttpContextRule { Type = FilterRuleType.Must }] : [])))

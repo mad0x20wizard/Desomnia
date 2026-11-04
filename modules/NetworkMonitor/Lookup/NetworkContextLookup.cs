@@ -17,6 +17,9 @@ namespace MadWizard.Desomnia.Network
             internal NetworkHost? FindHostBy(string? name)                                  => context.FindHostContextBy(name)?.Host;
 
             internal IEnumerable<NetworkHost> FindHostsByName(IEnumerable<string?> names)   => names.Select(context.FindHostBy).WhereNotNull();
+
+            public NetworkRangeContext? FindRangeContextBy(string? name)                    => context.Ranges.FirstOrDefault(context => context.Range.Name.Equals(name, StringComparison.Ordinal));
+            public NetworkHostRange?    FindRangeBy(string? name)                           => context.FindRangeContextBy(name)?.Range;
         }
 
         extension (NetworkHostContext context)

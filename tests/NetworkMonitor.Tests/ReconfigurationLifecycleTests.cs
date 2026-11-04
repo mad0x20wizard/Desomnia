@@ -1,4 +1,4 @@
-using MadWizard.Desomnia.Network.Capture;
+﻿using MadWizard.Desomnia.Network.Capture;
 using Autofac.Features.OwnedInstances;
 using MadWizard.Desomnia.Network.Configuration;
 using MadWizard.Desomnia.Network.Configuration.Interfaces;
@@ -291,8 +291,8 @@ public class ReconfigurationLifecycleTests
             var live = DispatchProxy.Create<ILiveDevice, NativeDevice>();
             Native = (NativeDevice)live;
             Device = new(NullLogger<NetworkDevice>.Instance, Interface, live);
-            var network = new NetworkSegment { Logger = NullLogger<NetworkSegment>.Instance,
-                Device = Device, LocalRange = null!, Ranges = null! };
+            var network = new NetworkSegment() { Logger = NullLogger<NetworkSegment>.Instance,
+                Device = Device, LocalRange = null! };
             Janitor = new()
                 { Logger = NullLogger<NetworkJanitor>.Instance, Network = network };
             Janitor.StartSweeping();

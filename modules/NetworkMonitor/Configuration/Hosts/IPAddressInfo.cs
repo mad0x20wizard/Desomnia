@@ -5,10 +5,17 @@ namespace MadWizard.Desomnia.Network.Configuration.Hosts
 {
     public class IPAddressInfo
     {
-        public IPAddress? IPv4 { get; set; }
-        public IPAddress? IPv6 { get; set; }
+        public IList<IPAddress> Addresses { get; init; } = [];
+
+        public IPAddress? IPv4 { get; set { SetAddress(field, field = value); } }
+        public IPAddress? IPv6 { get; set { SetAddress(field, field = value); } }
 
         public IPAddressInfo() { }
+
+        public IPAddressInfo(IEnumerable<IPAddress> addresses)
+        {
+            Addresses = [.. addresses];
+        }
 
         internal IPAddressInfo(IPAddress ip)
         {
@@ -23,15 +30,12 @@ namespace MadWizard.Desomnia.Network.Configuration.Hosts
             }
         }
 
-        public virtual IEnumerable<IPAddress> IPAddresses
+        private void SetAddress(IPAddress? previous, IPAddress? value)
         {
-            get
-            {
-                if (IPv4 != null)
-                    yield return IPv4;
-                if (IPv6 != null)
-                    yield return IPv6;
-            }
+            if (previous != null)   Addresses.Remove(previous);
+            if (value != null)      Addresses.Add(value);
         }
+
+        public virtual IEnumerable<IPAddress> IPAddresses => Addresses;
     }
 }

@@ -220,7 +220,7 @@ namespace MadWizard.Desomnia.Network.Context
                 // Configure static non-watched services
                 foreach (var info in config.Services.Where(i => i is not WatchedServiceInfo))
                 {
-                    var service = info.Service;
+                    var service = args.Context.Resolve<NetworkService>(TypedParameter.From(info));
 
                     host.AddService(service, new(ServiceFlags.Static));
 

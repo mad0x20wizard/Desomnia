@@ -50,12 +50,7 @@ namespace MadWizard.Desomnia.Service
             if (config?.WatchRemote ?? false)
             {
                 // Add RDP port to HandoffServiceRegistration
-                builder.ComponentRegistryBuilder.Registered += (sender, args) =>
-                {
-                    if (args.ComponentRegistration.IsLimitedTo<HandoffRegistration>())
-                        args.ComponentRegistration.PipelineBuilding += (_, pipeline) =>
-                            pipeline.Use(new RDPHandoffRegistration());
-                };
+                builder.RegisterMiddleware<HandoffRegistration>(new RDPHandoffRegistration());
             }
         }
     }

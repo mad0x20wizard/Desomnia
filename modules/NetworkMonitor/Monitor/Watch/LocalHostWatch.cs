@@ -1,3 +1,5 @@
+using Autofac;
+using MadWizard.Desomnia.Network.Context;
 using MadWizard.Desomnia.Network.Address;
 using MadWizard.Desomnia.Network.Capture;
 using MadWizard.Desomnia.Network.Configuration.Options;
@@ -130,6 +132,17 @@ namespace MadWizard.Desomnia.Network.Watch
         {
             if (!proxy.IPAddresses.Any())
                 throw new NotSupportedException($"Sleep proxy '{proxy.Name}' has no IP address.");
+
+            // Preflight every pending local registration before the first physical/virtual
+            // host is sent. A later unsupported policy must not leave a partial handoff.
+            foreach (var context in Scope.Resolve<NetworkContext>())
+            {
+                if (context.Watch is not LocalHostWatch watch || ReferenceEquals(watch, this)
+                    || !watch.HandoffPending || !watch.HandoffOptions.Type.HasFlag(HandoffType.SleepProxy)) continue;
+                var pending = watch.CreateSleepProxyRegistration(watch);
+                if (pending.IPAddresses.Count == 0) throw new NotSupportedException($"Handoff of '{pending.Name}' has no IP address.");
+                _ = watch.CreateMessageBurst(service, pending, watch.HandoffOptions.MTU ?? 0);
+            }
 
             // A registration exceeding the configured MTU travels as a burst of messages sharing one
             // id, fired back-to-back (like Apple's client) and acknowledged with a single response;

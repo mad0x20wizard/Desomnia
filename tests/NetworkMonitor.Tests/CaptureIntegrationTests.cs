@@ -5,6 +5,7 @@ using MadWizard.Desomnia.Network.Address;
 using MadWizard.Desomnia.Network.Capture;
 using MadWizard.Desomnia.Network.Configuration;
 using MadWizard.Desomnia.Network.Configuration.Options;
+using MadWizard.Desomnia.Network.Context;
 using MadWizard.Desomnia.Network.Device;
 using MadWizard.Desomnia.Network.Device.Filter;
 using MadWizard.Desomnia.Network.Discovery;
@@ -29,6 +30,46 @@ public class CaptureIntegrationTests
     {
         public void Root(ContainerBuilder builder, IConfiguration configuration) => base.LoadOnce(builder, configuration);
         public void Application(ContainerBuilder builder) => base.Load(builder, new ModuleConfig<NetworkMonitorConfig>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void HostsAndRangesShareTheirNetworkWithoutAnActivationCycle(bool resolveRangeFirst)
+    {
+        var builder = new ContainerBuilder();
+        builder.RegisterGeneric(typeof(NullLogger<>)).As(typeof(ILogger<>));
+        new TestModule().Application(builder);
+        using var application = builder.Build();
+        var device = (NetworkDevice)RuntimeHelpers.GetUninitializedObject(typeof(NetworkDevice));
+        using var scope = application.BeginLifetimeScope(MatchingScopeLifetimeTags.NetworkLifetimeScopeTag, services =>
+        {
+            services.RegisterInstance(device).ExternallyOwned();
+            services.RegisterType<LocalNetworkRange>().SingleInstance();
+            services.RegisterType<NetworkHost>().WithParameter(TypedParameter.From("client"));
+            services.RegisterType<NetworkHostRange>().WithParameter(TypedParameter.From("range"));
+        });
+
+        if (resolveRangeFirst)
+            scope.Resolve<LocalNetworkRange>();
+
+        var network = scope.Resolve<NetworkSegment>();
+        Assert.Same(network, scope.Resolve<NetworkSegment>());
+        Assert.Same(network.LocalRange, scope.Resolve<LocalNetworkRange>());
+
+        NetworkResource host = scope.Resolve<NetworkHost>();
+        NetworkResource range = scope.Resolve<NetworkHostRange>();
+        Assert.Same(network, host.Network);
+        Assert.Same(network, range.Network);
+
+        int changes = 0;
+        network.HostAdded += (_, _) => changes++;
+        network.HostRemoved += (_, _) => changes++;
+        network.AddHost((NetworkHost)host);
+        network.RemoveHost((NetworkHost)host);
+
+        Assert.Equal(2, changes);
+        Assert.Equal("client", host.Name);
     }
 
     [Fact]
@@ -126,8 +167,11 @@ public class CaptureIntegrationTests
 
     private static TestDetector Detector()
     {
-        var network = new NetworkSegment { Device = null!, Ranges = null!, Logger = NullLogger<NetworkSegment>.Instance,
-            LocalRange = new AllLocal() { Device = null! } };
+        var network = new NetworkSegment
+        {
+            Device = null!, Logger = NullLogger<NetworkSegment>.Instance,
+            LocalRange = new AllLocal { Device = null! }
+        };
         return new TestDetector { Device = null!, Network = network, TestNetwork = network, Reachability = null!,
             Logger = NullLogger<TestDetector>.Instance, Options = new DiscoveryOptions { Timeout = TimeSpan.FromSeconds(3) } };
     }

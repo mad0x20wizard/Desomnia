@@ -1,4 +1,4 @@
-using MadWizard.Desomnia.Network.Neighborhood;
+﻿using MadWizard.Desomnia.Network.Neighborhood;
 using MadWizard.Desomnia.Network.Neighborhood.Options;
 using NetTools;
 using System.Net;
@@ -13,7 +13,7 @@ namespace MadWizard.Desomnia.Network.Tests
         [Fact]
         public void ExpirationIsMetadataUntilTheJanitorRemovesTheEntry()
         {
-            using var ranges = new NetworkHostRange();
+            using var ranges = new NetworkHostRange("test") { Network = null! };
             var range = IPAddressRange.Parse("192.0.2.0/24");
             var expires = DateTime.Now.AddHours(-1);
             ranges.AddAddressRange(range, new() { Expires = expires });
@@ -27,7 +27,7 @@ namespace MadWizard.Desomnia.Network.Tests
         [Fact]
         public void RenewalRaisesCleanupChangedWithoutDuplicateAddition()
         {
-            using var ranges = new NetworkHostRange();
+            using var ranges = new NetworkHostRange("test") { Network = null! };
             var range = new IPAddressRange(Peer);
             int additions = 0, changes = 0;
             ranges.AddressRangeAdded += (_, _) => additions++;
@@ -49,7 +49,7 @@ namespace MadWizard.Desomnia.Network.Tests
         [InlineData(true)]
         public void PermanentEntriesAreNotTurnedIntoTemporaryGrants(bool isStatic)
         {
-            using var ranges = new NetworkHostRange();
+            using var ranges = new NetworkHostRange("test") { Network = null! };
             var range = new IPAddressRange(Peer);
             ranges.AddAddressRange(range, new(isStatic ? IPAddressRangeFlags.Static : IPAddressRangeFlags.None));
             ranges.AddAddressRange(range, new() { Expires = DateTime.Now.AddDays(-1) });
@@ -61,7 +61,7 @@ namespace MadWizard.Desomnia.Network.Tests
         [Fact]
         public void PermanentRegistrationCanReplaceATemporaryGrant()
         {
-            using var ranges = new NetworkHostRange();
+            using var ranges = new NetworkHostRange("test") { Network = null! };
             var range = new IPAddressRange(Peer);
             ranges.AddAddressRange(range, new(TimeSpan.FromHours(1)));
             ranges.AddAddressRange(range, new(IPAddressRangeFlags.Static));
@@ -73,7 +73,7 @@ namespace MadWizard.Desomnia.Network.Tests
         [Fact]
         public void LongLeasesAndExpiredEntriesAreRetained()
         {
-            using var ranges = new NetworkHostRange();
+            using var ranges = new NetworkHostRange("test") { Network = null! };
             ranges.AddAddress(Peer, new(TimeSpan.FromDays(365)));
             Assert.True(ranges.Contains(Peer));
             ranges.RemoveAddress(Peer);
@@ -84,7 +84,7 @@ namespace MadWizard.Desomnia.Network.Tests
         [Fact]
         public void EnumerationRetainsASnapshotAcrossMutations()
         {
-            using var ranges = new NetworkHostRange();
+            using var ranges = new NetworkHostRange("test") { Network = null! };
             ranges.AddAddress(Peer);
             using var snapshot = ranges.GetEnumerator();
             ranges.RemoveAddress(Peer);
@@ -99,7 +99,7 @@ namespace MadWizard.Desomnia.Network.Tests
         [Fact]
         public void CleanupCannotRemoveARenewedOrPermanentEntryUsingAnOldExpiration()
         {
-            using var ranges = new NetworkHostRange();
+            using var ranges = new NetworkHostRange("test") { Network = null! };
             var range = new IPAddressRange(Peer);
             var original = DateTime.Now.AddMinutes(-1);
             var renewed = DateTime.Now.AddMinutes(1);
@@ -121,7 +121,7 @@ namespace MadWizard.Desomnia.Network.Tests
         [Fact]
         public async Task ReadsAndMutationsDoNotRequireTheNetworkMutex()
         {
-            using var ranges = new NetworkHostRange();
+            using var ranges = new NetworkHostRange("test") { Network = null! };
             var range = new IPAddressRange(Peer);
             var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var writer = Task.Run(async () =>
@@ -154,7 +154,7 @@ namespace MadWizard.Desomnia.Network.Tests
         [Fact]
         public void NotificationsAllowAnotherThreadToReadTheRange()
         {
-            using var ranges = new NetworkHostRange();
+            using var ranges = new NetworkHostRange("test") { Network = null! };
             var host = new NetworkHost("linked") { Network = null! };
             var range = new IPAddressRange(Peer);
             var second = IPAddress.Parse("192.0.2.11");
@@ -173,11 +173,15 @@ namespace MadWizard.Desomnia.Network.Tests
             ranges.RemoveAddressRange(range);
             host.AddAddress(Peer);
             Assert.True(ranges.AddHostAddressRange(host));
+            Assert.False(ranges.AddHostAddressRange(host));
+            Assert.True(host.IsReferencedByFilterRules);
             host.AddAddress(second);
             Assert.True(ranges.Contains(second));
             host.RemoveAddress(second);
             Assert.False(ranges.Contains(second));
             Assert.True(ranges.RemoveHostAddressRange(host));
+            Assert.False(ranges.RemoveHostAddressRange(host));
+            Assert.False(host.IsReferencedByFilterRules);
             Assert.False(ranges.Contains(Peer));
             host.AddAddress(second);
             Assert.False(ranges.Contains(second));
@@ -189,13 +193,14 @@ namespace MadWizard.Desomnia.Network.Tests
             ranges.AddressRangeRemoved -= ReadOnAnotherThread;
             ((IDisposable)ranges).Dispose();
             Assert.Empty(ranges);
+            Assert.False(host.IsReferencedByFilterRules);
             Assert.True(notifications > 0);
         }
 
         [Fact]
         public void DisposalRemovesEntriesAndPreventsNewOnes()
         {
-            var ranges = new NetworkHostRange();
+            var ranges = new NetworkHostRange("test") { Network = null! };
             int removed = 0;
             ranges.AddressRangeRemoved += (_, _) => removed++;
             ranges.AddAddress(Peer, new(TimeSpan.FromMilliseconds(200)));

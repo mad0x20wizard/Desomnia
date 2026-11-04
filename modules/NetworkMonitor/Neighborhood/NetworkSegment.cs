@@ -25,7 +25,6 @@ namespace MadWizard.Desomnia.Network.Neighborhood
         public NetworkRouter? DefaultGateway => this.OfType<NetworkRouter>().FirstOrDefault(r => r.IsDefaultGateway(Device.Interface));
 
         public required LocalNetworkRange LocalRange { get; init; }
-        public required IIndex<string, NetworkHostRange> Ranges { get; init; }
 
         public event EventHandler<NetworkHostEventArgs>? HostAdded;
         public event EventHandler<NetworkHostEventArgs>? HostRemoved;

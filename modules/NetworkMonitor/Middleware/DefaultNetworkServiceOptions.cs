@@ -13,23 +13,23 @@ namespace MadWizard.Desomnia.Network.Middleware
 
         public void Execute(ResolveRequestContext context, Action<ResolveRequestContext> next)
         {
-            if (context.FirstParameterOfType<WatchedServiceInfo>() is WatchedServiceInfo serviceInfo)
+            if (context.FirstParameterOfType<WatchedServiceInfo>() is { } service)
             {
-                if (context.ResolveOptional<LocalHostInfo>() is LocalHostInfo localHostInfo)
+                if (context.ResolveOptional<LocalHostInfo>() is { } local)
                 {
-                    ApplyDefaultAdvertiseOptions(serviceInfo, localHostInfo.MakeAdvertiseOptions(config));
+                    ApplyDefaultAdvertiseOptions(service, local.MakeAdvertiseOptions(config));
                 }
 
-                if (context.ResolveOptional<WatchedHostInfo>() is WatchedHostInfo watchedHostInfo)
+                if (context.ResolveOptional<WatchedHostInfo>() is { } watched)
                 {
-                    ApplyDefaultAdvertiseOptions(serviceInfo, watchedHostInfo.MakeAdvertiseOptions(config));
+                    ApplyDefaultAdvertiseOptions(service, watched.MakeAdvertiseOptions(config));
 
-                    ApplyDefaultActions(serviceInfo, watchedHostInfo);
+                    ApplyDefaultActions(service, watched);
                 }
 
-                if (context.ResolveOptional<RemoteHostInfo>() is RemoteHostInfo remoteHostInfo)
+                if (context.ResolveOptional<RemoteHostInfo>() is { } remote)
                 {
-                    ApplyDefaultKnockOptions(serviceInfo, remoteHostInfo);
+                    ApplyDefaultKnockOptions(service, remote);
                 }
             }
 
@@ -38,16 +38,16 @@ namespace MadWizard.Desomnia.Network.Middleware
 
         private static void ApplyDefaultActions(WatchedServiceInfo serviceInfo, WatchedHostInfo config)
         {
-            serviceInfo.OnUsage ??= config.OnServiceUsage;
-            serviceInfo.OnDemand ??= config.OnServiceDemand;
+            serviceInfo.OnUsage                 ??= config.OnServiceUsage;
+            serviceInfo.OnDemand                ??= config.OnServiceDemand;
         }
 
         private static void ApplyDefaultAdvertiseOptions(WatchedServiceInfo serviceInfo, AdvertiseOptions options)
         {
-            serviceInfo.Advertise ??= options.Type;
-            serviceInfo.AdvertiseTimeout ??= options.Timeout;
-            serviceInfo.AdvertiseHostTTL ??= options.HostTTL;
-            serviceInfo.AdvertiseServiceTTL ??= options.ServiceTTL;
+            serviceInfo.Advertise               ??= options.Type;
+            serviceInfo.AdvertiseTimeout        ??= options.Timeout;
+            serviceInfo.AdvertiseHostTTL        ??= options.HostTTL;
+            serviceInfo.AdvertiseServiceTTL     ??= options.ServiceTTL;
 
             serviceInfo.Advertise &= ~AdvertiseType.Host; // remove host flag
         }

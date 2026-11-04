@@ -1,15 +1,16 @@
-﻿using MadWizard.Desomnia.Network.Neighborhood.Events;
+﻿using MadWizard.Desomnia.Network.Filter.Rules;
+using MadWizard.Desomnia.Network.Neighborhood.Events;
 using MadWizard.Desomnia.Network.Neighborhood.Options;
 using NetTools;
 using System.Net;
 
 namespace MadWizard.Desomnia.Network.Neighborhood
 {
-    public class NetworkHostRange : NetworkResource, IIEnumerable<IPAddressRange>, IDisposable
+    public class NetworkHostRange(string name) : NetworkResource(name), IIEnumerable<IPAddressRange>, IDisposable
     {
         readonly Lock _sync = new();
 
-        readonly HashSet<NetworkHost> _hosts = [];
+        readonly Dictionary<NetworkHost, IDisposable> _hosts = [];
         readonly Dictionary<IPAddressRange, IPAddressRangeOptions> _ranges = [];
 
         public virtual IPAddressRangeOptions this[IPAddressRange range]
@@ -31,8 +32,10 @@ namespace MadWizard.Desomnia.Network.Neighborhood
             {
                 ObjectDisposedException.ThrowIf(IsDisposed, this);
 
-                if (_hosts.Add(host))
+                if (!_hosts.ContainsKey(host))
                 {
+                    _hosts.Add(host, new DynamicHostFilterRule { Type = FilterRuleType.May, Host = host });
+
                     host.AddressAdded += Host_AddressAdded;
                     host.AddressRemoved += Host_AddressRemoved;
 
@@ -54,7 +57,7 @@ namespace MadWizard.Desomnia.Network.Neighborhood
 
             lock (_sync)
             {
-                if (sender is NetworkHost host && _hosts.Contains(host))
+                if (sender is NetworkHost host && _hosts.ContainsKey(host))
                 {
                     UpdateAddressRange(new(args.IPAddress), default, changes);
                 }
@@ -67,7 +70,7 @@ namespace MadWizard.Desomnia.Network.Neighborhood
 
             lock (_sync)
             {
-                if (sender is NetworkHost host && _hosts.Contains(host))
+                if (sender is NetworkHost host && _hosts.ContainsKey(host))
                 {
                     RemoveAllAddressRangesByIP(args.IPAddress, changes);
                 }
@@ -80,14 +83,21 @@ namespace MadWizard.Desomnia.Network.Neighborhood
 
             lock (_sync)
             {
-                if (_hosts.Remove(host))
+                if (_hosts.Remove(host, out var reference))
                 {
-                    host.AddressRemoved -= Host_AddressRemoved;
-                    host.AddressAdded -= Host_AddressAdded;
-
-                    foreach (var ip in host.IPAddresses)
+                    try
                     {
-                        RemoveAllAddressRangesByIP(ip, changes);
+                        host.AddressRemoved -= Host_AddressRemoved;
+                        host.AddressAdded   -= Host_AddressAdded;
+
+                        foreach (var ip in host.IPAddresses)
+                        {
+                            RemoveAllAddressRangesByIP(ip, changes);
+                        }
+                    }
+                    finally
+                    {
+                        reference.Dispose();
                     }
 
                     return true;
@@ -282,7 +292,7 @@ namespace MadWizard.Desomnia.Network.Neighborhood
             lock (_sync) if (!IsDisposed)
             {
                 // remove all host and address ranges
-                foreach (var host in _hosts.ToArray())
+                foreach (var host in _hosts.Keys.ToArray())
                     RemoveHostAddressRange(host);
                 foreach (var range in _ranges.Keys.ToArray())
                     RemoveAddressRange(range);

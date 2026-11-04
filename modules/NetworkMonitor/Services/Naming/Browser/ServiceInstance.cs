@@ -2,6 +2,7 @@ using MadWizard.Desomnia.Network.Naming.Browser.Events;
 using MadWizard.Desomnia.Network.Neighborhood.Options;
 using Makaretu.Dns;
 using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
 using System.Net;
 
 namespace MadWizard.Desomnia.Network.Naming
@@ -23,6 +24,9 @@ namespace MadWizard.Desomnia.Network.Naming
 
         public IPService Service { get; init; }
 
+        public ushort Priority { get; init; }
+        public ushort Weight { get; init; }
+
         public DomainName HostDomainName { get; private init; } // "host.local"
         public string HostName => HostDomainName.Labels[0]; // "host"
 
@@ -36,13 +40,13 @@ namespace MadWizard.Desomnia.Network.Naming
             {
                 field = value;
 
-                Properties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                _properties.Clear();
 
                 foreach (var text in value ?? [])
                 {
                     if (text.Split('=', 2) is [var key, var val])
                     {
-                        Properties[key] = val;
+                        _properties.TryAdd(key, val);
                     }
                 }
 
@@ -50,7 +54,9 @@ namespace MadWizard.Desomnia.Network.Naming
             }
         } = null;
 
-        public IDictionary<string, string> Properties { get; private set; } = new Dictionary<string, string>();
+        readonly Dictionary<string, string> _properties = new(StringComparer.OrdinalIgnoreCase);
+
+        public IReadOnlyDictionary<string, string> Properties { get; }
 
         public DateTime Expires { get; private set; }
 
@@ -64,6 +70,8 @@ namespace MadWizard.Desomnia.Network.Naming
 
         internal ServiceInstance(SRVRecord srv)
         {
+            Properties = new ReadOnlyDictionary<string, string>(_properties);
+
             DomainName = srv.Name;
             Name = srv.InstanceName;
 
@@ -71,6 +79,9 @@ namespace MadWizard.Desomnia.Network.Naming
             ServiceName = srv.ServiceName;
 
             Service = srv.IPPort;
+
+            Priority = srv.Priority;
+            Weight = srv.Weight;
 
             HostDomainName = srv.Target;
 

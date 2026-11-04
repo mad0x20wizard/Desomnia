@@ -1,8 +1,9 @@
-using Autofac.Features.OwnedInstances;
+﻿using Autofac.Features.OwnedInstances;
 using MadWizard.Desomnia.Network.Configuration.Options;
 using MadWizard.Desomnia.Network.Naming.Options;
 using MadWizard.Desomnia.Network.Neighborhood;
 using MadWizard.Desomnia.Network.SleepProxy.Registration;
+using MadWizard.Desomnia.Network.SleepProxy.Protocol;
 using MadWizard.Desomnia.Network.Watch;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -21,10 +22,10 @@ namespace MadWizard.Desomnia.Network.Tests
         [InlineData(true)]
         public async Task FailedSetupReleasesLeaseAndPartialResources(bool canceled)
         {
-            var network = new NetworkSegment
+            var network = new NetworkSegment()
             {
                 Logger = NullLogger<NetworkSegment>.Instance,
-                Device = null!, LocalRange = null!, Ranges = null!
+                Device = null!, LocalRange = null!
             };
             // Setup can fail before the registration's MAC has been applied to the host.
             var host = new NetworkHost("configured") { Network = network };
@@ -46,8 +47,9 @@ namespace MadWizard.Desomnia.Network.Tests
                 PingOptions = default, WakeOptions = default
             };
             var logger = new RecordingLogger();
-            var registrar = new SleepProxyRegistrar(AutoDiscoveryType.Everything, default)
+            var registrar = new SleepProxyRegistrar(new(AutoDiscoveryType.Everything))
             {
+                Extensions = SleepProxyExtensionRegistry.Default,
                 Logger = logger, Context = null!, Reachability = null!, CreateLease = null!
             };
             var lease = CreateLease("001122334455");

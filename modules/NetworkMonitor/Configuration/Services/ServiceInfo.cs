@@ -22,7 +22,7 @@ namespace MadWizard.Desomnia.Network.Configuration.Services
         public ushort           Weight              { get; set; }
 
         /// <summary>DNS-SD TXT attributes advertised for the service (RFC 6763 §6).</summary>
-        public IDictionary<string, string> Properties { get; set; } = new Dictionary<string, string>();
+        public Dictionary<string, string> Properties { get; set; } = [with(StringComparer.OrdinalIgnoreCase)];
 
         public IPProtocol       Protocol            { get; set; } = IPProtocol.TCP;
         public ushort           Port                { get; set; }
@@ -34,10 +34,5 @@ namespace MadWizard.Desomnia.Network.Configuration.Services
 
             return new(info.Protocol, info.Port);
         }
-
-        public virtual NetworkService Service => new(Name, this)
-        {
-            ServiceName = ServiceName!
-        };
     }
 }

@@ -1,5 +1,7 @@
 ﻿using MadWizard.Desomnia.Network.Configuration.Services;
 using MadWizard.Desomnia.Network.SleepProxy;
+using MadWizard.Desomnia.Network.SleepProxy.Protocol;
+using Microsoft.Extensions.Configuration;
 
 namespace MadWizard.Desomnia.Network.Configuration.Hosts
 {
@@ -9,13 +11,14 @@ namespace MadWizard.Desomnia.Network.Configuration.Hosts
 
         private SleepProxyMetrics Metrics { get; set; } = SleepProxyMetrics.Best;
 
-        private uint FeatureLevel { get; set; } = 0;
+        [ConfigurationKeyName("ext")]
+        private SleepProxyCapabilities? Capabilities { get; set; }
 
         public override IEnumerable<ServiceInfo> Services
         {
             get
             {
-                yield return new SleepProxyServiceInfo(Port) { Name = "SleepProxy", Metrics = Metrics, FeatureLevel = FeatureLevel };
+                yield return new SleepProxyServiceInfo(Port) { Name = "SleepProxy", Metrics = Metrics, Capabilities = Capabilities };
             }
         }
     }

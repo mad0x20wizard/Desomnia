@@ -5,11 +5,11 @@ using System.Net.NetworkInformation;
 
 namespace MadWizard.Desomnia.Network.Neighborhood
 {
-    public class LocalNetworkRange : NetworkHostRange
+    public class LocalNetworkRange : IIEnumerable<IPAddressRange>
     {
         public required NetworkDevice Device { private get; init; }
 
-        public override bool Contains(IPAddress ip)
+        public virtual bool Contains(IPAddress ip)
         {
             foreach (var unicast in Device.Interface.Addresses)
             {
@@ -23,7 +23,7 @@ namespace MadWizard.Desomnia.Network.Neighborhood
             return false;
         }
 
-        public override IEnumerator<IPAddressRange> GetEnumerator()
+        public virtual IEnumerator<IPAddressRange> GetEnumerator()
         {
             return Device.Interface.Addresses
                 .Select(u => new IPAddressRange(u.Address, u.PrefixLength))

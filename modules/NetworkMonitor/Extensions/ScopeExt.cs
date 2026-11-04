@@ -7,7 +7,7 @@ namespace MadWizard.Desomnia.Network
 {
     internal static class ScopeExt
     {
-        public static TrafficFilterRequest UseTrafficType(this ILifetimeScope scope, params ITrafficType[] types)
+        public static TrafficFilterRequest UseTrafficType(this IComponentContext scope, params ITrafficType[] types)
         {
             return scope.Resolve<TrafficFilterRequest>(new TypedParameter(typeof(ITrafficType[]), types));
         }

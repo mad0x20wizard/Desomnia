@@ -21,7 +21,7 @@ namespace MadWizard.Desomnia.Network.Tests
         }
 
         /// <summary>A service in name only – nothing here inspects a packet.</summary>
-        private static NetworkService Service(string name) => new(name, new(System.Net.IPProtocol.TCP, 80));
+        private static NetworkService Service(string name) => new(name, new(System.Net.IPProtocol.TCP, 80)) { Properties = new Dictionary<string, string>() };
 
         [Fact]
         public void WithoutARate_TheServiceSpeaksForItself()

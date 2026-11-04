@@ -3,7 +3,7 @@ using System.Net;
 
 namespace MadWizard.Desomnia.Network.Configuration.Hosts
 {
-    public class IPAddressRangeInfo : IIEnumerable<IPAddressRange>
+    public class IPAddressRangeInfo
     {
         // either:
         private IPNetwork? Network  { get; set; }
@@ -32,11 +32,12 @@ namespace MadWizard.Desomnia.Network.Configuration.Hosts
             }
         }
 
-        public virtual IEnumerator<IPAddressRange> GetEnumerator()
+        public virtual IEnumerable<IPAddressRange> AddressRanges
         {
-            if (AddressRange is not null)
+            get
             {
-                yield return AddressRange;
+                if (AddressRange is not null)
+                    yield return AddressRange;
             }
         }
     }

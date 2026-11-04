@@ -139,6 +139,9 @@ namespace MadWizard.Desomnia.Configuration.Model
         /// <returns>The value type, if the given type is a string-keyed dictionary of complex items.</returns>
         private static Type? FindDictionaryItemType(Type type)
         {
+            if (ConfigurationObjectAttribute.IsDefinedOn(type))
+                return null;
+
             IEnumerable<Type> candidates = type.GetInterfaces();
             if (type.IsInterface)
                 candidates = candidates.Prepend(type);
@@ -162,7 +165,7 @@ namespace MadWizard.Desomnia.Configuration.Model
         /// <returns>The item type, if the given type is a collection of complex items.</returns>
         private static Type? FindComplexItemType(Type type)
         {
-            if (type == typeof(string) || type.IsArray)
+            if (type == typeof(string) || type.IsArray || ConfigurationObjectAttribute.IsDefinedOn(type))
                 return null;
 
             IEnumerable<Type> candidates = type.GetInterfaces();

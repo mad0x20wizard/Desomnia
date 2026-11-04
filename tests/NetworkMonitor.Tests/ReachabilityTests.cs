@@ -20,7 +20,7 @@ public class ReachabilityTests
     {
         var network = new NetworkSegment
         {
-            Logger = NullLogger<NetworkSegment>.Instance, Device = null!, Ranges = null!,
+            Logger = NullLogger<NetworkSegment>.Instance, Device = null!,
             LocalRange = new TestLocalRange(local) { Device = null! }
         };
         var monitor = new NetworkMonitor

@@ -1,4 +1,4 @@
-using Autofac;
+﻿using Autofac;
 using MadWizard.Desomnia.Network.Configuration.Options;
 using MadWizard.Desomnia.Network.Context;
 using MadWizard.Desomnia.Network.Filter;
@@ -20,9 +20,9 @@ namespace MadWizard.Desomnia.Network.Tests
         public async Task DeadlinesIncludeObjectGraceAndCleanupRunsAtTheBoundary()
         {
             await using var fixture = new Fixture();
-            using var range = new NetworkHostRange();
+            using var range = new NetworkHostRange("test") { Network = fixture.Network };
             var host = fixture.AddHost();
-            var service = new TestService();
+            var service = new TestService { Properties = new Dictionary<string, string>() };
             var expires = DateTime.Now.AddHours(1);
             host.AddAddress(Peer, new() { Expires = expires });
             host.AddService(service, new() { Expires = expires });
@@ -44,9 +44,9 @@ namespace MadWizard.Desomnia.Network.Tests
         public async Task RenewalReplacesTheOldDeadlineForAllEntries()
         {
             await using var fixture = new Fixture();
-            using var range = new NetworkHostRange();
+            using var range = new NetworkHostRange("test") { Network = fixture.Network };
             var host = fixture.AddHost();
-            var service = new TestService();
+            var service = new TestService { Properties = new Dictionary<string, string>() };
             var expires = DateTime.Now.AddHours(1);
             host.AddAddress(Peer, new() { Expires = expires });
             host.AddService(service, new() { Expires = expires });
@@ -68,7 +68,7 @@ namespace MadWizard.Desomnia.Network.Tests
         public async Task IdleWorkerWakesForAnEarlierDeadlineAndUsesTheNetworkMutex()
         {
             await using var fixture = new Fixture();
-            using var range = new NetworkHostRange();
+            using var range = new NetworkHostRange("test") { Network = fixture.Network };
             range.AddAddress(Peer, new(TimeSpan.FromDays(365)));
             fixture.Janitor.WatchRange(range);
             fixture.Janitor.StartSweeping();
@@ -93,7 +93,7 @@ namespace MadWizard.Desomnia.Network.Tests
         public async Task TimerWakesAtExpirationPlusGraceWithoutAnotherChange()
         {
             await using var fixture = new Fixture();
-            using var range = new NetworkHostRange();
+            using var range = new NetworkHostRange("test") { Network = fixture.Network };
             var deadline = DateTime.Now.AddMilliseconds(250);
             range.AddAddress(Peer, new() { Expires = deadline - TimeSpan.FromSeconds(5) });
             fixture.Janitor.WatchRange(range);
@@ -109,7 +109,7 @@ namespace MadWizard.Desomnia.Network.Tests
         public async Task PendingCleanupRechecksRenewalAfterAcquiringTheMutex()
         {
             await using var fixture = new Fixture();
-            using var range = new NetworkHostRange();
+            using var range = new NetworkHostRange("test") { Network = fixture.Network };
             var originalDeadline = DateTime.Now.AddMilliseconds(250);
             range.AddAddress(Peer, new() { Expires = originalDeadline - TimeSpan.FromSeconds(5) });
             fixture.Janitor.WatchRange(range);
@@ -150,7 +150,7 @@ namespace MadWizard.Desomnia.Network.Tests
         public async Task StopPreventsCleanupAndRestartFindsChangesMadeWhileStopped()
         {
             await using var fixture = new Fixture();
-            using var range = new NetworkHostRange();
+            using var range = new NetworkHostRange("test") { Network = fixture.Network };
             fixture.Janitor.WatchRange(range);
             fixture.Janitor.StartSweeping();
             await fixture.Janitor.StopSweeping();
@@ -202,7 +202,7 @@ namespace MadWizard.Desomnia.Network.Tests
             };
             using var context = fixture.CreateContext(router);
             fixture.Janitor.MakeHostEligibleForSweeping(context);
-            var service = new TestService();
+            var service = new TestService { Properties = new Dictionary<string, string>() };
             var expires = router.ValidUntil.Value.AddHours(1);
             router.AddService(service, new() { Expires = expires });
             Assert.Equal(expires.AddMinutes(5), fixture.Sweep(router.ValidUntil.Value));
@@ -219,7 +219,7 @@ namespace MadWizard.Desomnia.Network.Tests
         public async Task DisposedRangesAndContextsAreNoLongerSwept()
         {
             await using var fixture = new Fixture();
-            var range = new NetworkHostRange();
+            var range = new NetworkHostRange("test") { Network = fixture.Network };
             fixture.Janitor.WatchRange(range);
             range.AddAddress(Peer, new() { Expires = DateTime.Now.AddSeconds(-6) });
             int changes = 0;
@@ -240,7 +240,7 @@ namespace MadWizard.Desomnia.Network.Tests
         public async Task PermanentEntriesNeedNoTimerAndExtremeDeadlinesDoNotOverflow()
         {
             await using var fixture = new Fixture();
-            using var range = new NetworkHostRange();
+            using var range = new NetworkHostRange("test") { Network = fixture.Network };
             fixture.Janitor.WatchRange(range);
             range.AddAddress(Peer);
             Assert.Null(fixture.Sweep(DateTime.Now));
@@ -258,7 +258,7 @@ namespace MadWizard.Desomnia.Network.Tests
             host.Changed += (_, _) => changes++;
             host.AddAddress(Peer, new(TimeSpan.FromMinutes(1)));
             host.AddAddress(Peer, new(TimeSpan.FromMinutes(2)));
-            var service = new TestService();
+            var service = new TestService { Properties = new Dictionary<string, string>() };
             host.AddService(service, new(TimeSpan.FromMinutes(1)));
             host.AddService(service, new(TimeSpan.FromMinutes(2)));
             using var rule = new DynamicHostFilterRule { Host = host, Type = FilterRuleType.Must };
@@ -286,7 +286,7 @@ namespace MadWizard.Desomnia.Network.Tests
             public NetworkSegment Network { get; } = new()
             {
                 Logger = NullLogger<NetworkSegment>.Instance,
-                Device = null!, LocalRange = null!, Ranges = null!
+                Device = null!, LocalRange = null!
             };
             public NetworkJanitor Janitor { get; }
             public Fixture()

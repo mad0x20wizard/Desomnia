@@ -5,6 +5,7 @@ using MadWizard.Desomnia.Network.Configuration.Filter;
 using MadWizard.Desomnia.Network.Configuration.Hosts;
 using MadWizard.Desomnia.Network.Configuration.Knocking;
 using MadWizard.Desomnia.Network.Configuration.Options;
+using MadWizard.Desomnia.Network.Configuration.Services;
 using MadWizard.Desomnia.Network.Knocking.Secrets;
 using MadWizard.Desomnia.Network.Manager;
 using MadWizard.Desomnia.Network.SleepProxy;
@@ -64,7 +65,7 @@ namespace MadWizard.Desomnia.Network.Configuration
         #endregion
 
         #region Network :: ReassemblyOptions
-        internal ReassemblyProtocol Reassemble                  { get; set; } = ReassemblyProtocol.IPv4;
+        internal ReassemblyProtocol Reassemble                  { get; set; } = ReassemblyProtocol.IPv4 | ReassemblyProtocol.IPv6;
         internal TimeSpan           ReassembleTimeout           { get; set; } = TimeSpan.FromSeconds(30);
 
         public ReassemblyOptions MakeReassemblyOptions() => new()
@@ -129,12 +130,12 @@ namespace MadWizard.Desomnia.Network.Configuration
         internal SleepProxyMetrics  SleepProxyMetrics           { get; set; } = SleepProxyMetrics.Best;
         internal ushort?            SleepProxyPort              { get; set; } // null = use an ephemeral port
 
-        public SleepProxyOptions MakeSleepProxyOptions() => new()
+        public SleepProxyOptions MakeSleepProxyOptions() => new(AutoDetect)
         {
-            LeaseLimit = SleepProxyLeaseLimit,
-            LeaseDurationMin = SleepProxyLeaseDurationMin,
-            LeaseDurationMax = SleepProxyLeaseDurationMax,
-            LeaseExpire = SleepProxyLeaseExpire,
+            LeaseLimit          = SleepProxyLeaseLimit,
+            LeaseDurationMin    = SleepProxyLeaseDurationMin,
+            LeaseDurationMax    = SleepProxyLeaseDurationMax,
+            LeaseExpire         = SleepProxyLeaseExpire,
         };
         #endregion
 
@@ -246,11 +247,16 @@ namespace MadWizard.Desomnia.Network.Configuration
         }
 
         #region Host-/Service-Filter enumeration
+        private IEnumerable<WatchedServiceInfo> WatchedServices => (LocalHost?.Services ?? Services)
+            .Concat(WatchedHosts.SelectMany(host => host.Services));
+
         public IEnumerable<EveryHostFilterRuleInfo> EveryHostFilterRules => Enumerate(EveryHostFilterRule)
             .Concat(WatchedHosts.SelectMany(w => Enumerate(w.EveryHostFilterRule)))
+            .Concat(WatchedServices.SelectMany(service => service.EveryHostFilterRule))
             .Concat(Enumerate(LocalHost?.EveryHostFilterRule));
         public IEnumerable<ForeignHostFilterRuleInfo> ForeignHostFilterRules => Enumerate(ForeignHostFilterRule)
             .Concat(WatchedHosts.SelectMany(w => Enumerate(w.ForeignHostFilterRule)))
+            .Concat(WatchedServices.SelectMany(service => service.ForeignHostFilterRule))
             .Concat(Enumerate(LocalHost?.ForeignHostFilterRule));
 
         public IEnumerable<ServiceFilterRuleInfo> ServiceFilterRules => ServiceFilterRule;

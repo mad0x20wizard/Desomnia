@@ -8,11 +8,8 @@ using System.Net.Sockets;
 
 namespace MadWizard.Desomnia.Network.Neighborhood
 {
-    public class NetworkHost(string name) : NetworkResource
+    public class NetworkHost(string name) : NetworkResource(name)
     {
-        public required NetworkSegment Network { get; init; }
-
-        public virtual string Name { get; init; } = name;
         public virtual string HostName { get => field ?? Name; set; } = null!;
 
         /// <summary>The mDNS name of this host, e.g. "desktop.local".</summary>

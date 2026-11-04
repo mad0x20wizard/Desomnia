@@ -1,4 +1,4 @@
-﻿using MadWizard.Desomnia.Configuration;
+using MadWizard.Desomnia.Configuration;
 using MadWizard.Desomnia.Network.Configuration.Filter;
 using MadWizard.Desomnia.Network.Configuration.Options;
 using MadWizard.Desomnia.Network.Knocking.Secrets;
@@ -7,7 +7,7 @@ using System.Text;
 
 namespace MadWizard.Desomnia.Network.Configuration.Services
 {
-    public class WatchedServiceInfo() : ServiceInfo()
+    public class WatchedServiceInfo() : ServiceInfo(), IFilterRuleInfoCollection
     {
         public TransmissionThreshold? MinTraffic { get; set; }
 
@@ -92,5 +92,75 @@ namespace MadWizard.Desomnia.Network.Configuration.Services
         // Filter-Rules
         public IList<HostFilterRuleInfo> HostFilterRule { get; set; } = [];
         public IList<HostRangeFilterRuleInfo> HostRangeFilterRule { get; init; } = [];
+        public IList<ForeignHostFilterRuleInfo> ForeignHostFilterRule { get; set; } = [];
+        public IList<EveryHostFilterRuleInfo> EveryHostFilterRule { get; set; } = [];
+
+        #region IFilterRuleInfoCollection
+        public virtual void Add(IFilterRuleInfo rule)
+        {
+            if (((IFilterRuleInfoCollection)this).IsReadOnly)
+                throw new NotSupportedException("The filter rule collection is read-only.");
+
+            switch (rule)
+            {
+                case HostFilterRuleInfo host:
+                    HostFilterRule.Add(host);
+                    break;
+
+                case HostRangeFilterRuleInfo range:
+                    HostRangeFilterRule.Add(range);
+                    break;
+
+                case ForeignHostFilterRuleInfo foreign:
+                    ForeignHostFilterRule.Add(foreign);
+                    break;
+
+                case EveryHostFilterRuleInfo every:
+                    EveryHostFilterRule.Add(every);
+                    break;
+
+                case ServiceFilterRuleInfo or PingFilterRuleInfo:
+                    throw new ArgumentException("A selected service accepts host and payload policies, not transport predicates.", nameof(rule));
+
+                default:
+                    throw new ArgumentException($"Filter rule '{rule.GetType().Name}' is not supported by '{GetType().Name}'.", nameof(rule));
+            }
+        }
+
+        public virtual bool Remove(IFilterRuleInfo rule)
+        {
+            if (((IFilterRuleInfoCollection)this).IsReadOnly)
+                throw new NotSupportedException("The filter rule collection is read-only.");
+
+            switch (rule)
+            {
+                case HostFilterRuleInfo host:
+                    return HostFilterRule.Remove(host);
+
+                case HostRangeFilterRuleInfo range:
+                    return HostRangeFilterRule.Remove(range);
+
+                case ForeignHostFilterRuleInfo foreign:
+                    return ForeignHostFilterRule.Remove(foreign);
+
+                case EveryHostFilterRuleInfo every:
+                    return EveryHostFilterRule.Remove(every);
+            }
+
+            return false;
+        }
+
+        public virtual IEnumerator<IFilterRuleInfo> GetEnumerator()
+        {
+            foreach (var rule in HostFilterRule)
+                yield return rule;
+            foreach (var rule in HostRangeFilterRule)
+                yield return rule;
+            foreach (var rule in EveryHostFilterRule)
+                yield return rule;
+            foreach (var rule in ForeignHostFilterRule)
+                yield return rule;
+        }
+        #endregion
     }
 }

@@ -1,4 +1,4 @@
-﻿using MadWizard.Desomnia.Network.Datagram;
+﻿using MadWizard.Desomnia.Network.Capture;
 using MadWizard.Desomnia.Network.Naming.Messages;
 using Makaretu.Dns;
 using System.Net;
@@ -6,24 +6,21 @@ using System.Net.NetworkInformation;
 
 namespace MadWizard.Desomnia.Network.Naming
 {
-    public class DNSQuery(DatagramPacket packet, Message message) : DNSMessage
+    public class DNSQuery(INetworkCapture capture, Message message) : DNSMessage
     {
-        /// <summary>The datagram this query arrived as -- and the route its response takes back.</summary>
-        internal DatagramPacket Packet => packet;
+        public PhysicalAddress  SourcePhysicalAddress   => capture.SourcePhysicalAddress ?? throw new ArgumentException("Source MAC missing");
+        public IPAddress        SourceIPAddress         => SourceEndpoint.Address;
+        public IPAddress        TargetIPAddress         => capture.TargetEndPoint?.Address ?? throw new ArgumentException("Target endpoint missing");
+        public ushort           SourcePort              => (ushort)SourceEndpoint.Port;
 
-        public PhysicalAddress  SourcePhysicalAddress   => packet.SourcePhysicalAddress ?? throw new ArgumentException("Source MAC missing");
-        public IPAddress        SourceIPAddress         => packet.Source.Address;
-        public IPAddress        TargetIPAddress         => packet.Target.Address;
-        public ushort           SourcePort              => (ushort)packet.Source.Port;
-
-        public IPEndPoint       SourceEndpoint          => packet.Source;
+        public IPEndPoint       SourceEndpoint          => capture.SourceEndPoint ?? throw new ArgumentException("Source endpoint missing");
 
         public IEnumerable<Question> Questions => message.Questions;
 
         internal Message Request => message;
 
         /// <summary>The size of the request on the wire, in bytes (its UDP payload).</summary>
-        internal int MessageLength => packet.Payload.Length;
+        internal int MessageLength => capture.PayloadLength;
 
         /// <summary>
         /// Whether this query came from a legacy one-shot resolver (an ephemeral source port rather than

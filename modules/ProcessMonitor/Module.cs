@@ -46,24 +46,14 @@ namespace MadWizard.Desomnia.Processes
 
             builder.RegisterComposite<ProcessMetricSupportCollector, IProcessMetricSupport>();
 
-            builder.ComponentRegistryBuilder.Registered += (sender, args) =>
-            {
-                if (args.ComponentRegistration.IsLimitedTo<ProcessHandle>())
-                    args.ComponentRegistration.PipelineBuilding += (_, pipeline) =>
-                        pipeline.Use(new ParentProcessResolver(), MiddlewareInsertionMode.StartOfPhase);
-            };
+            builder.RegisterMiddleware<ProcessHandle>(new ParentProcessResolver(), MiddlewareInsertionMode.StartOfPhase);
         }
 
         protected override void Load(ContainerBuilder builder, ModuleConfig config)
         {
             // Every watch is asked, as it is built, whether this machine keeps the counters its
             // thresholds name – whichever module registered it, and whichever scope it lives in.
-            builder.ComponentRegistryBuilder.Registered += (sender, args) =>
-            {
-                if (args.ComponentRegistration.IsLimitedTo<ProcessWatch>())
-                    args.ComponentRegistration.PipelineBuilding += (_, pipeline) =>
-                        pipeline.Use(new ProcessMetricWatchBuilder());
-            };
+            builder.RegisterMiddleware<ProcessWatch>(new ProcessMetricWatchBuilder());
 
             if (config.ProcessMonitor is ProcessMonitorConfig monitor)
             {

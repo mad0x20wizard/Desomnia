@@ -1,8 +1,10 @@
-using MadWizard.Desomnia.Network.Capture;
+﻿using MadWizard.Desomnia.Network.Capture;
 using Autofac;
 using MadWizard.Desomnia.Network.Configuration;
 using MadWizard.Desomnia.Network.Configuration.Filter;
 using MadWizard.Desomnia.Network.Configuration.Knocking;
+using MadWizard.Desomnia.Network.Configuration.Hosts;
+using MadWizard.Desomnia.Network.Middleware;
 using MadWizard.Desomnia.Network.Context;
 using MadWizard.Desomnia.Network.Filter.Rules;
 using MadWizard.Desomnia.Network.Knocking;
@@ -30,11 +32,11 @@ namespace MadWizard.Desomnia.Network.Tests
         public async Task ContextRegistrationWorksAfterStartupAndDisposalRemovesOnlyItsStanzas()
         {
             using var fixture = new Fixture();
-            using var firstRange = new NetworkHostRange();
-            using var secondRange = new NetworkHostRange();
             await ((INetworkService)fixture.Service).Startup();
-            using var first = fixture.Context.CreateKnockContext(Config("first", "one", "two"), firstRange);
-            using var second = fixture.Context.CreateKnockContext(Config("second", "three"), secondRange);
+            using var first = fixture.CreateContext(Config("first", "one", "two"));
+            using var second = fixture.CreateContext(Config("second", "three"));
+            var firstRange = first.Range;
+            var secondRange = second.Range;
             var firstStanzas = first.ToArray();
             Assert.Equal(2, firstStanzas.Length);
             Assert.Equal(2, fixture.ContextCount);
@@ -46,7 +48,7 @@ namespace MadWizard.Desomnia.Network.Tests
 
             first.Dispose();
             Assert.Equal(1, fixture.ContextCount);
-            firstRange.RemoveAddress(Peer);
+            Assert.True(firstRange.IsDisposed);
             secondRange.RemoveAddress(Peer);
             fixture.Process();
             foreach (var stanza in firstStanzas)
@@ -63,8 +65,8 @@ namespace MadWizard.Desomnia.Network.Tests
         public async Task RepeatedKnockExtendsTheGrant()
         {
             using var fixture = new Fixture();
-            using var ranges = new NetworkHostRange();
-            using var context = fixture.Context.CreateKnockContext(Config("renew", "one"), ranges);
+            using var context = fixture.CreateContext(Config("renew", "one"));
+            var ranges = context.Range;
             fixture.Process();
             var range = new IPAddressRange(Peer);
             var original = ranges[range].Expires;
@@ -76,29 +78,56 @@ namespace MadWizard.Desomnia.Network.Tests
         }
 
         [Fact]
+        public void ConstructingARangeDoesNotStartItsKnockStanzas()
+        {
+            using var fixture = new Fixture();
+            using var context = fixture.CreateContext(Config("deferred", "one"), activate: false);
+            var range = context.Range;
+
+            fixture.Process();
+            Assert.Empty(context);
+            Assert.Empty(range);
+            Assert.Equal(1, fixture.ContextCount);
+            Assert.Equal(0, fixture.Detector.Examinations);
+
+            context.ResolveFilterRules(); // no stanzas have been created yet
+
+            context.Activate(fixture.Context);
+            Assert.Same(range, context.Range);
+            fixture.Process();
+
+            Assert.True(range.Contains(Peer));
+            Assert.Equal(1, fixture.ContextCount);
+        }
+
+        [Fact]
         public void InvalidSecretDoesNotLeavePartOfAContextListening()
         {
             using var fixture = new Fixture();
-            using var ranges = new NetworkHostRange();
-            Assert.Throws<InvalidOperationException>(() =>
-                fixture.Context.CreateKnockContext(Config("invalid", "valid", "invalid"), ranges));
+            using var invalid = fixture.CreateContext(Config("invalid", "valid", "invalid"), activate: false);
+            var existing = IPAddress.Parse("198.51.100.1");
+            invalid.Range.AddAddress(existing);
+            Assert.Throws<InvalidOperationException>(() => invalid.Activate(fixture.Context));
 
             fixture.Process();
-            Assert.Equal(0, fixture.ContextCount);
+            Assert.Equal(1, fixture.ContextCount);
             Assert.Equal(0, fixture.Detector.Examinations);
-            Assert.Empty(ranges);
+            invalid.ResolveFilterRules(); // failed activation discarded its stanza scopes
+            Assert.True(invalid.Range.Contains(existing));
+            Assert.False(invalid.Range.Contains(Peer));
+            Assert.False(invalid.Range.IsDisposed);
 
-            using var valid = fixture.Context.CreateKnockContext(Config("valid", "valid"), ranges);
+            using var valid = fixture.CreateContext(Config("valid", "valid"));
             fixture.Process();
-            Assert.True(ranges.Contains(Peer));
+            Assert.True(valid.Range.Contains(Peer));
         }
 
         [Fact]
         public void StanzaFiltersDoNotResolveUnrelatedParentRules()
         {
             using var fixture = new Fixture(unresolvableParentRule: true);
-            using var ranges = new NetworkHostRange();
-            using var context = fixture.Context.CreateKnockContext(Config("isolated", "one"), ranges);
+            using var context = fixture.CreateContext(Config("isolated", "one"));
+            var ranges = context.Range;
             fixture.Process();
             Assert.True(ranges.Contains(Peer));
         }
@@ -109,10 +138,10 @@ namespace MadWizard.Desomnia.Network.Tests
         public void CallerCreatesDynamicFilterHostsAfterStanzaRegistration(bool allContexts)
         {
             using var fixture = new Fixture();
-            using var ranges = new NetworkHostRange();
             var config = Config("filtered", "one");
             config.HostFilterRule.Add(new HostFilterRuleInfo { Name = "allowed", Type = FilterRuleType.Must });
-            using var context = fixture.Context.CreateKnockContext(config, ranges);
+            using var context = fixture.CreateContext(config);
+            var ranges = context.Range;
             Assert.Null(fixture.Context.Network["allowed"]);
             Assert.Equal(1, fixture.ContextCount);
 
@@ -140,10 +169,9 @@ namespace MadWizard.Desomnia.Network.Tests
         public void FailedRegistrationDoesNotCreateDynamicFilterHosts()
         {
             using var fixture = new Fixture();
-            using var ranges = new NetworkHostRange();
             var config = Config("filtered", "invalid");
             config.HostFilterRule.Add(new HostFilterRuleInfo { Name = "allowed", Type = FilterRuleType.Must });
-            Assert.Throws<InvalidOperationException>(() => fixture.Context.CreateKnockContext(config, ranges));
+            Assert.Throws<InvalidOperationException>(() => fixture.CreateContext(config));
             Assert.Null(fixture.Context.Network["allowed"]);
             Assert.Equal(0, fixture.ContextCount);
         }
@@ -152,9 +180,9 @@ namespace MadWizard.Desomnia.Network.Tests
         public void IntermediateScopeOwnsAllStanzaScopesAndTrafficRequests()
         {
             using var fixture = new Fixture();
-            using var ranges = new NetworkHostRange();
-            using var context = fixture.Context.CreateKnockContext(Config("scope", "one", "two"), ranges);
-            var scopes = (IList<ILifetimeScope>)typeof(NetworkKnockContext)
+            using var context = fixture.CreateContext(Config("scope", "one", "two"));
+            var ranges = context.Range;
+            var scopes = (IList<ILifetimeScope>)typeof(DynamicRangeContext)
                 .GetField("_scopes", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(context)!;
             int disposedRequests = 0;
             foreach (var scope in scopes)
@@ -195,7 +223,7 @@ namespace MadWizard.Desomnia.Network.Tests
         private sealed class Fixture : IDisposable
         {
             private readonly IContainer _container;
-            private readonly List<NetworkKnockContext> _contexts = [];
+            private readonly List<NetworkRangeContext> _contexts = [];
             public Detector Detector { get; } = new();
             public KnockService Service { get; }
             public NetworkContext Context { get; }
@@ -204,11 +232,12 @@ namespace MadWizard.Desomnia.Network.Tests
             public Fixture(bool unresolvableParentRule = false)
             {
                 var builder = new ContainerBuilder();
+                NetworkContext.RegisterServices(builder);
                 builder.RegisterGeneric(typeof(NullLogger<>)).As(typeof(ILogger<>));
-                builder.RegisterInstance(new NetworkSegment
+                builder.RegisterInstance(new NetworkSegment()
                 {
                     Logger = NullLogger<NetworkSegment>.Instance,
-                    Device = null!, LocalRange = null!, Ranges = null!
+                    Device = null!, LocalRange = null!
                 });
                 builder.RegisterInstance(Detector).Named<IKnockDetector>("test");
                 builder.RegisterType<KnockService>().SingleInstance();
@@ -217,25 +246,43 @@ namespace MadWizard.Desomnia.Network.Tests
                     .WithParameter(TypedParameter.From(new NetworkMonitorConfig())).ExternallyOwned();
                 builder.RegisterType<NetworkJanitor>()
                     .SingleInstance();
-                builder.RegisterType<NetworkKnockContext>()
-                    .WithParameter(TypedParameter.From(new NetworkMonitorConfig())).ExternallyOwned();
+                builder.RegisterNetworkRangeType();
+                builder.RegisterNetworkRangeType<DynamicRangeContext, DynamicHostRangeInfo>();
                 if (unresolvableParentRule)
                     builder.Register<FilterRule>(_ => throw new InvalidOperationException("Unrelated rule resolved"));
                 _container = builder.Build();
                 Service = _container.Resolve<KnockService>();
 
-                // Exercise CreateKnockContext against a real Autofac graph without constructing
+                // Exercise range activation against a real Autofac graph without constructing
                 // native capture and discovery services, which are unrelated to stanza ownership.
                 Context = (NetworkContext)RuntimeHelpers.GetUninitializedObject(typeof(NetworkContext));
                 typeof(NetworkContext).GetProperty("Config")!.SetValue(Context, new NetworkMonitorConfig());
                 typeof(FilterContext).GetField("_dynamicHostFilters", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .SetValue(Context, new System.Collections.Concurrent.ConcurrentBag<HostFilterRuleInfo>());
+                    .SetValue(Context, new System.Collections.Concurrent.ConcurrentBag<string>());
                 typeof(NetworkContext).GetField("_hostContexts", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .SetValue(Context, new List<NetworkHostContext>());
-                typeof(NetworkContext).GetField("_knockContexts", BindingFlags.Instance | BindingFlags.NonPublic)!
+                typeof(NetworkContext).GetField("_rangeContexts", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .SetValue(Context, _contexts);
                 typeof(MadWizard.Desomnia.Network.Context.Context).GetProperty("Scope", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .SetValue(Context, _container);
+            }
+
+            public DynamicRangeContext CreateContext(DynamicHostRangeInfo config, bool activate = true)
+            {
+                var context = (DynamicRangeContext)Context.CreateRangeContext(config);
+
+                try
+                {
+                    if (activate)
+                        context.Activate(Context);
+
+                    return context;
+                }
+                catch
+                {
+                    context.Dispose();
+                    throw;
+                }
             }
 
             public void Process()

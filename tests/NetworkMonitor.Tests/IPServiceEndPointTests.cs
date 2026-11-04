@@ -1,9 +1,12 @@
-using MadWizard.Desomnia.Network.Datagram;
+using MadWizard.Desomnia.Network.Capture;
+using MadWizard.Desomnia.Network.Naming;
 using MadWizard.Desomnia.Network.Device;
+using Makaretu.Dns;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Net;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text;
 using Xunit;
 
 namespace MadWizard.Desomnia.Network.Tests;
@@ -52,25 +55,26 @@ public class IPServiceEndPointTests
         Assert.Equal("udp", values[new IPServiceEndPoint(tcp.Address, IPProtocol.UDP, 80)]);
     }
 
-    private sealed class ObservedDatagramService() : DatagramService(80)
+    private sealed class ObservedDNSService() : DNSService(80)
     {
         public int Received { get; private set; }
-        protected override void ProcessDatagram(DatagramPacket datagram) => Received++;
+        protected override void ProcessMessage(INetworkCapture capture, Message message) => Received++;
     }
 
     [Theory]
     [InlineData(IPProtocol.TCP, 0)]
     [InlineData(IPProtocol.UDP, 1)]
-    public void DatagramInletStillAcceptsOnlyUdp(IPProtocol protocol, int expected)
+    public void DnsCaptureInletStillAcceptsOnlyUdp(IPProtocol protocol, int expected)
     {
         var device = (NetworkDevice)RuntimeHelpers.GetUninitializedObject(typeof(NetworkDevice));
         typeof(NetworkDevice).GetField("<Interface>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(device, new FakeNetworkInterface("test"));
-        var service = new ObservedDatagramService
+        var service = new ObservedDNSService
         {
-            WireLogger = NullLogger<DatagramService>.Instance, Device = device, Network = null!
+            WireLogger = NullLogger<DNSService>.Instance, Device = device, Network = null!
         };
-        var capture = protocol == IPProtocol.TCP ? FilterParserPackets.Tcp(1, "data") : FilterParserPackets.Udp("data");
+        var payload = Encoding.Latin1.GetString(new Message().ToByteArray());
+        var capture = protocol == IPProtocol.TCP ? FilterParserPackets.Tcp(1, payload) : FilterParserPackets.Udp(payload);
 
         ((INetworkService)service).ProcessCapture(capture);
 

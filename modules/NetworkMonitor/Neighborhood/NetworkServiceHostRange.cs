@@ -2,7 +2,7 @@
 
 namespace MadWizard.Desomnia.Network.Neighborhood
 {
-    internal class NetworkServiceHostRange : NetworkHostRange
+    internal class NetworkServiceHostRange(string name) : NetworkHostRange(name)
     {
         public required ServiceFilterRule[] Rules { internal get; init; }
     }

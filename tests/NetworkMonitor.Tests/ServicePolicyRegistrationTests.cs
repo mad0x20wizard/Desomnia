@@ -27,7 +27,7 @@ public class ServicePolicyRegistrationTests
             Type = FilterRuleType.Must, Range = IPAddressRange.Parse("192.0.2.0/24")
         };
         using var root = Container(builder => builder.RegisterInstance<FilterRule>(networkRule));
-        var hostRule = new ServiceFilterRule { Service = new(IPProtocol.TCP, 80), Type = FilterRuleType.Must, Rules = [] };
+        var hostRule = new ServiceFilterRule { Service = new(IPProtocol.TCP, 80), Type = FilterRuleType.Must, HostRules = [] };
         using var host = root.BeginLifetimeScope(MatchingScopeLifetimeTags.NetworkHostLifetimeScopeTag,
             builder => builder.RegisterInstance<FilterRule>(hostRule));
         var info = new WatchedServiceInfo { Name = "Web", Port = 80 };
@@ -85,7 +85,7 @@ public class ServicePolicyRegistrationTests
     {
         Assert.Throws<ArgumentException>(() => new ServiceFilterRule
         {
-            Service = new(IPProtocol.TCP | IPProtocol.UDP, 53), Type = FilterRuleType.May, Rules = []
+            Service = new(IPProtocol.TCP | IPProtocol.UDP, 53), Type = FilterRuleType.May, HostRules = []
         });
     }
 
@@ -110,11 +110,12 @@ public class ServicePolicyRegistrationTests
             Name = "HTTP",
             RequestFilterRule = [new() { Path = "/private", Type = type }]
         };
-        using var service = new NetworkServiceContext(root, info);
+        using var service = new HTTPServiceContext(root, info);
         var rule = Assert.IsType<HTTPRequestFilterRule>(Assert.Single(service.Scope.Resolve<IFilter>().Rules));
         Assert.Equal(type, rule.Type);
         Assert.Equal("/private", rule.Pattern.Path);
-        Assert.Empty(rule.Rules);
+        Assert.Empty(rule.HostRules);
+        Assert.Empty(rule.RequestRules);
         Assert.Equal(new TCPTrafficType(80, WithData: true), Assert.Single(CaptureTypes(service.Scope)));
 
         using var request = service.Scope.BeginLifetimeScope(MatchingScopeLifetimeTags.RequestLifetimeScopeTag);
@@ -130,7 +131,10 @@ public class ServicePolicyRegistrationTests
     {
         var info = new ServiceInfo { Name = "invalid", Protocol = protocol, Port = 80 };
         Assert.Throws<FormatException>(() => (IPService)info);
-        Assert.Throws<FormatException>(() => info.Service);
+        using var container = Container();
+        var error = Assert.Throws<Autofac.Core.DependencyResolutionException>(() =>
+            container.Resolve<Func<ServiceInfo, NetworkService>>()(info));
+        Assert.IsType<FormatException>(error.GetBaseException());
     }
 
     [Theory]
@@ -140,7 +144,8 @@ public class ServicePolicyRegistrationTests
     {
         var info = new ServiceInfo { Name = "valid", Protocol = protocol, Port = 80 };
         Assert.Equal(new IPService(protocol, 80), (IPService)info);
-        Assert.Contains(new IPService(protocol, 80), info.Service);
+        using var container = Container();
+        Assert.Contains(new IPService(protocol, 80), container.Resolve<Func<ServiceInfo, NetworkService>>()(info));
     }
 
     [Fact]
@@ -179,6 +184,7 @@ public class ServicePolicyRegistrationTests
     private static IContainer Container(Action<ContainerBuilder>? configure = null)
     {
         var builder = new ContainerBuilder();
+        NetworkContext.RegisterServices(builder);
         builder.RegisterGeneric(typeof(NullLogger<>)).As(typeof(ILogger<>));
         builder.RegisterType<DefaultFilterContextParser>().As<IFilterContextParser>().SingleInstance();
         builder.RegisterType<RuleFilter>().As<IFilter>().InstancePerMatchingLifetimeScope(
@@ -199,25 +205,25 @@ public class ServicePolicyRegistrationTests
         public PolicyScope(ILifetimeScope parent, IEnumerable<ServiceFilterRuleInfo> filters) : base(parent)
         {
             Scope = parent.BeginLifetimeScope(MatchingScopeLifetimeTags.NetworkHostLifetimeScopeTag,
-                builder => RegisterServiceFilters(builder, filters));
+                builder => RegisterFilterRules(builder, filters));
         }
-        public IEnumerable<FilterRule> Rules => Scope.Resolve<IFilter>().Rules;
+        public FilterRule[] Rules => Scope.Resolve<IFilter>().Rules;
         public ILifetimeScope Lifetime => Scope;
     }
 
     private sealed class TaggedScope : FilterContext
     {
-        public TaggedScope(ILifetimeScope parent) : base(parent, "knock")
+        public TaggedScope(ILifetimeScope parent) : base(parent)
         {
             Scope = parent.BeginLifetimeScope(builder =>
             {
-                RegisterTaggedPacketRuleFilter(builder);
+                PreventUsingParentFilterRules(builder);
                 RegisterHostRangeFilter(builder, new HostRangeFilterRuleInfo(IPAddressRange.Parse("192.0.2.0/24"))
                 {
                     Type = FilterRuleType.Must
                 });
             });
         }
-        public IEnumerable<FilterRule> Rules => Scope.Resolve<IFilter>().Rules;
+        public FilterRule[] Rules => Scope.Resolve<IFilter>().Rules;
     }
 }

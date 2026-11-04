@@ -1,6 +1,6 @@
-﻿using Autofac;
+using Autofac;
 using Autofac.Core.Resolving.Pipeline;
-using MadWizard.Desomnia.Network.Handoff.Registration;
+using MadWizard.Desomnia.Network.Configuration.Services;
 using MadWizard.Desomnia.Network.SleepProxy.Registration;
 using MadWizard.Desomnia.Network.Watch;
 
@@ -10,7 +10,7 @@ namespace MadWizard.Desomnia.Network.Middleware
     {
         public PipelinePhase Phase => PipelinePhase.ParameterSelection;
 
-        protected abstract IEnumerable<HandoffServiceInfo> HandoffServices(ResolveRequestContext context, LocalHostWatch watch);
+        protected abstract IEnumerable<WatchedServiceInfo> HandoffServices(ResolveRequestContext context, LocalHostWatch watch);
 
         public void Execute(ResolveRequestContext context, Action<ResolveRequestContext> next)
         {
@@ -24,6 +24,11 @@ namespace MadWizard.Desomnia.Network.Middleware
                     {
                         if (!reg.Contains(service))
                         {
+                            service.AdvertiseTimeout    = TimeSpan.Zero;
+
+                            service.AdvertiseHostTTL    = watch.AdvertiseOptions.HostTTL;
+                            service.AdvertiseServiceTTL = watch.AdvertiseOptions.ServiceTTL;
+
                             reg.Services.Add(service);
                         }
                     }

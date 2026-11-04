@@ -150,12 +150,7 @@ namespace MadWizard.Desomnia.Service
                 .AsSelf();
 
             // Add SMB port to HandoffServiceRegistration
-            builder.ComponentRegistryBuilder.Registered += (sender, args) =>
-            {
-                if (args.ComponentRegistration.IsLimitedTo<HandoffRegistration>())
-                    args.ComponentRegistration.PipelineBuilding += (_, pipeline) =>
-                        pipeline.Use(new SMBHandoffRegistration());
-            };
+            builder.RegisterMiddleware<HandoffRegistration>(new SMBHandoffRegistration());
         }
 
         private static void RegisterActions(ContainerBuilder builder)

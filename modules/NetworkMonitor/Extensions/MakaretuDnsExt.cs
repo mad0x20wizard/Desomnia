@@ -159,9 +159,9 @@ namespace Makaretu.Dns
                     {
                         if (str.Contains('='))
                         {
-                            var split = str.Split('=');
+                            var split = str.Split('=', 2);
 
-                            yield return new(split[0].Trim(), split[1].Trim());
+                            yield return new(split[0], split[1]);
                         }
                     }
                 }

@@ -1,4 +1,6 @@
 ﻿using MadWizard.Desomnia.Network.SleepProxy;
+using MadWizard.Desomnia.Network.SleepProxy.Protocol;
+using Microsoft.Extensions.Configuration;
 using System.Net;
 
 namespace MadWizard.Desomnia.Network.Configuration.Services
@@ -15,29 +17,7 @@ namespace MadWizard.Desomnia.Network.Configuration.Services
 
         internal SleepProxyMetrics Metrics { get; set; } = SleepProxyMetrics.Best;
 
-        internal uint FeatureLevel { get; set; }
-
-        public override SleepProxyService Service
-        {
-            get
-            {
-                if (FeatureLevel > 0)
-                {
-                    return new DesomniaSleepProxyService(Port, FeatureLevel)
-                    {
-                        Name = Name,
-                        Metrics = Metrics,
-                        Properties = Properties,
-                    };
-                }
-
-                return new SleepProxyService(Port)
-                {
-                    Name = Name,
-                    Metrics = Metrics,
-                    Properties = Properties
-                };
-            }
-        }
+        [ConfigurationKeyName("ext")]
+        internal SleepProxyCapabilities? Capabilities { get; set; }
     }
 }

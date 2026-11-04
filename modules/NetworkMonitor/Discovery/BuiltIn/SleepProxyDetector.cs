@@ -28,10 +28,12 @@ namespace MadWizard.Desomnia.Network.Discovery.BuiltIn
 
         public required ILogger<SleepProxyDetector> Logger { private get; init; }
 
+        public required MulticastServiceBrowser Browser { private get; init; }
+
         public required NetworkContext Context { private get; init; }
         public required NetworkSegment Network { private get; init; }
 
-        public required MulticastServiceBrowser Browser { private get; init; }
+        public required Func<ServiceInstance, SleepProxyMetrics, SleepProxyService> CreateProxyService { private get; init; }
 
         public bool UseFirstSleepProxy { get; set; } = false;
 
@@ -127,7 +129,7 @@ namespace MadWizard.Desomnia.Network.Discovery.BuiltIn
 
             if (host.Services.FirstOrDefault(t => t.Contains(instance.Service)) is not NetworkService service)
             {
-                service = FromAdvertisement(instance.Service.Port, metrics, instance.Properties);
+                service = CreateProxyService(instance, metrics);
 
                 if (host.AddService(service))
                 {
@@ -140,11 +142,8 @@ namespace MadWizard.Desomnia.Network.Discovery.BuiltIn
             instance.AddressAdded   += ServiceInstance_AddressAdded;
             instance.AddressRemoved += ServiceInstance_AddressRemoved;
             instance.Removed        += ServiceInstance_Removed;
-            instance.TextChanged    += ServiceInstance_TextChanged;
 
             _tracked[instance] = new(host, service);
-
-            ServiceInstance_TextChanged(instance, EventArgs.Empty);
 
             foreach (IPAddress ip in instance.Addresses)
             {
@@ -159,7 +158,6 @@ namespace MadWizard.Desomnia.Network.Discovery.BuiltIn
                 instance.AddressAdded -= ServiceInstance_AddressAdded;
                 instance.AddressRemoved -= ServiceInstance_AddressRemoved;
                 instance.Removed -= ServiceInstance_Removed;
-                instance.TextChanged -= ServiceInstance_TextChanged;
 
                 if (tracked.Host.RemoveService(tracked.Service, expired: expired))
                 {
@@ -173,39 +171,6 @@ namespace MadWizard.Desomnia.Network.Discovery.BuiltIn
         }
 
         #region ServiceInstance events
-        private void ServiceInstance_TextChanged(object? sender, EventArgs args)
-        {
-            if (sender is ServiceInstance instance && _tracked.TryGetValue(instance, out NetworkHostService tracked))
-            {
-                var service = tracked.Service;
-                bool desomnia = IsDesomnia(instance.Properties);
-                if (service is SleepProxyService && (service is DesomniaSleepProxyService) == desomnia)
-                {
-                    service.Properties.Clear();
-                    foreach (var property in instance.Properties)
-                        service.Properties[property.Key] = property.Value;
-                }
-                else
-                {
-                    // TXT can arrive after SRV or change implementation on a later update.
-                    // Replace only when the concrete type changes, retaining host metadata.
-                    var metrics = service is SleepProxyService proxy ? proxy.Metrics
-                        : SleepProxyMetrics.ParseInstanceName(instance.Name, out _);
-                    var replacement = FromAdvertisement(instance.Service.Port, metrics, instance.Properties, service.Name);
-                    replacement.InstanceName = service.InstanceName;
-                    replacement.Priority = service.Priority;
-                    replacement.Weight = service.Weight;
-
-                    var options = tracked.Host[service];
-                    tracked.Host.RemoveService(service);
-                    tracked.Host.AddService(replacement, options);
-
-                    foreach (var entry in _tracked.Where(entry => entry.Value == tracked).ToArray())
-                        _tracked[entry.Key] = new(tracked.Host, replacement);
-                }
-            }
-        }
-
         private void ServiceInstance_AddressAdded(object? sender, ServiceInstanceAddressEventArgs args)
         {
             if (sender is ServiceInstance instance && _tracked.TryGetValue(instance, out NetworkHostService tracked))
@@ -236,23 +201,6 @@ namespace MadWizard.Desomnia.Network.Discovery.BuiltIn
             }
         }
         #endregion
-
-        internal static SleepProxyService FromAdvertisement(ushort port, SleepProxyMetrics metrics,
-            IDictionary<string, string> properties, string name = "SleepProxy")
-        {
-            SleepProxyService service = IsDesomnia(properties)
-                ? new DesomniaSleepProxyService(port) { Name = name, Metrics = metrics }
-                : new SleepProxyService(port) { Name = name, Metrics = metrics };
-
-            foreach (var property in properties)
-                service.Properties[property.Key] = property.Value;
-
-            return service;
-        }
-
-        private static bool IsDesomnia(IDictionary<string, string> properties)
-            => properties.Any(pair => pair.Key.Equals("impl", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(pair.Value, "Desomnia", StringComparison.OrdinalIgnoreCase));
 
         private NetworkHost CreateProxyHost(string name, string hostname)
         {

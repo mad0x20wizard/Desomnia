@@ -1,9 +1,13 @@
-using MadWizard.Desomnia.Network.Capture;
+﻿using MadWizard.Desomnia.Network.Capture;
 using Autofac;
 using MadWizard.Desomnia.Network.Configuration;
 using MadWizard.Desomnia.Network.Configuration.Filter;
 using MadWizard.Desomnia.Network.Configuration.Knocking;
 using MadWizard.Desomnia.Network.Context;
+using MadWizard.Desomnia.Network.Configuration.Hosts;
+using MadWizard.Desomnia.Network.Middleware;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using MadWizard.Desomnia.Network.Filter;
 using MadWizard.Desomnia.Network.Filter.Rules;
 using MadWizard.Desomnia.Network.Neighborhood;
@@ -42,7 +46,7 @@ namespace MadWizard.Desomnia.Network.Tests
                 Protocol = IPProtocol.UDP, Port = 443, Type = FilterRuleType.MustNot
             });
             using var container = Register(info);
-            var range = Assert.IsType<NetworkServiceHostRange>(container.ResolveNamed<NetworkHostRange>(info.Name));
+            var range = Assert.IsType<NetworkServiceHostRange>(container.Resolve<NetworkContext>().FindRangeBy(info.Name));
             range.AddAddress(Peer);
             var rule = new DynamicHostRangeFilterRule { Range = range, Type = FilterRuleType.Must };
 
@@ -52,7 +56,7 @@ namespace MadWizard.Desomnia.Network.Tests
             Assert.True(rule.Matches(Context(direction, IPProtocol.TCP, 80))); // no HTTP payload needed
             range.RemoveAddress(Peer);
             Assert.False(rule.Matches(Context(direction, IPProtocol.TCP, 443)));
-            Assert.All(range.Rules, service => Assert.Empty(service.Rules));
+            Assert.All(range.Rules, service => Assert.Empty(service.HostRules));
         }
 
         [Theory]
@@ -63,7 +67,7 @@ namespace MadWizard.Desomnia.Network.Tests
             var info = new DynamicHostRangeInfo { Name = "combined" };
             info.ServiceFilterRule.Add(new() { Protocol = IPProtocol.TCP | IPProtocol.UDP, Port = 53, Type = FilterRuleType.May });
             using var container = Register(info);
-            var range = container.ResolveNamed<NetworkHostRange>(info.Name);
+            var range = container.Resolve<NetworkContext>().FindRangeBy(info.Name)!;
             range.AddAddress(Peer);
             var rule = new DynamicHostRangeFilterRule { Range = range, Type = FilterRuleType.Must };
             Assert.True(rule.Matches(Context(FlowDirection.Inbound, protocol, 53)));
@@ -75,7 +79,7 @@ namespace MadWizard.Desomnia.Network.Tests
         {
             var info = new DynamicHostRangeInfo { Name = "unrestricted" };
             using var container = Register(info);
-            var range = Assert.IsType<NetworkServiceHostRange>(container.ResolveNamed<NetworkHostRange>(info.Name));
+            var range = Assert.IsType<NetworkServiceHostRange>(container.Resolve<NetworkContext>().FindRangeBy(info.Name));
             Assert.Empty(range.Rules);
             range.AddAddress(Peer);
             var rule = new DynamicHostRangeFilterRule { Range = range, Type = FilterRuleType.Must };
@@ -84,24 +88,58 @@ namespace MadWizard.Desomnia.Network.Tests
         }
 
         [Fact]
+        public void StaticRangeContextIsOwnedByTheNetworkScope()
+        {
+            var container = Register(new DynamicHostRangeInfo { Name = "static" });
+            var range = container.Resolve<NetworkContext>().FindRangeBy("static")!;
+
+            Assert.False(range.IsDisposed);
+            container.Dispose();
+            Assert.True(range.IsDisposed);
+        }
+
+        [Fact]
         public void CombinedMandatoryProtocolsAreRejectedForDynamicRangesToo()
         {
             var info = new DynamicHostRangeInfo { Name = "invalid" };
             info.ServiceFilterRule.Add(new() { Protocol = IPProtocol.TCP | IPProtocol.UDP, Port = 53, Type = FilterRuleType.Must });
-            var exception = Assert.Throws<TargetInvocationException>(() => Register(info));
-            Assert.IsType<FormatException>(exception.InnerException);
+            var exception = Assert.Throws<Autofac.Core.DependencyResolutionException>(() => Register(info));
+            Assert.IsType<FormatException>(exception.GetBaseException());
         }
 
         private static IContainer Register(DynamicHostRangeInfo info)
         {
-            var config = new NetworkMonitorConfig();
-            config.DynamicHostRange.Add(info);
             var builder = new ContainerBuilder();
+            builder.RegisterGeneric(typeof(NullLogger<>)).As(typeof(ILogger<>));
+            builder.RegisterNetworkRangeType();
+            builder.RegisterNetworkRangeType<DynamicRangeContext, DynamicHostRangeInfo>();
             builder.Register<ServiceFilterRule>(_ => throw new InvalidOperationException("Must not resolve container service rules"));
+            builder.RegisterInstance(new NetworkSegment()
+            {
+                Logger = NullLogger<NetworkSegment>.Instance, Device = null!, LocalRange = null!
+            });
+            builder.RegisterType<NetworkJanitor>().SingleInstance();
             var context = (NetworkContext)RuntimeHelpers.GetUninitializedObject(typeof(NetworkContext));
-            typeof(NetworkContext).GetMethod("RegisterHostRanges", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(context, [builder, config]);
-            return builder.Build();
+            typeof(NetworkContext).GetField("_rangeContexts", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(context, new List<NetworkRangeContext>());
+            typeof(NetworkContext).GetField("_hostContexts", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(context, new List<NetworkHostContext>());
+            builder.RegisterInstance(context).ExternallyOwned();
+            var container = builder.Build();
+            typeof(MadWizard.Desomnia.Network.Context.Context).GetProperty("Scope", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(context, container);
+            container.CurrentScopeEnding += (_, _) => context.Dispose();
+
+            try
+            {
+                context.CreateRangeContext(info);
+                return container;
+            }
+            catch
+            {
+                container.Dispose();
+                throw;
+            }
         }
 
         private static IFilterContext Context(FlowDirection direction, IPProtocol protocol, ushort port)

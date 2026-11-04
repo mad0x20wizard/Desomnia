@@ -1,4 +1,4 @@
-﻿using NetTools;
+using NetTools;
 
 namespace MadWizard.Desomnia.Network.Configuration.Hosts
 {
@@ -10,20 +10,18 @@ namespace MadWizard.Desomnia.Network.Configuration.Hosts
         public IList<NetworkHostInfo> Host { get; private set; } = [];
         public IList<IPAddressRangeInfo> HostRange { get; private set; } = [];
 
-        public override IEnumerator<IPAddressRange> GetEnumerator()
+        public override IEnumerable<IPAddressRange> AddressRanges
         {
-            using (var baseEnum = base.GetEnumerator())
-                while (baseEnum.MoveNext())
-                    yield return baseEnum.Current;
-
-            foreach (var ip in Host.SelectMany(host => host.IPAddresses).Distinct())
+            get
             {
-                yield return new IPAddressRange(ip);
-            }
+                foreach (var range in base.AddressRanges)
+                    yield return range;
 
-            foreach (var hostRange in HostRange.SelectMany(hr => hr))
-            {
-                yield return hostRange;
+                foreach (var ip in Host.SelectMany(host => host.IPAddresses).Distinct())
+                    yield return new IPAddressRange(ip);
+
+                foreach (var range in HostRange.SelectMany(range => range.AddressRanges))
+                    yield return range;
             }
         }
     }

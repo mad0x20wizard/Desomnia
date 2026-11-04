@@ -1,11 +1,10 @@
-using MadWizard.Desomnia.Firewall.Manager;
+﻿using MadWizard.Desomnia.Firewall.Manager;
 using MadWizard.Desomnia.Network;
 using MadWizard.Desomnia.Network.Capture;
 using MadWizard.Desomnia.Network.Filter;
 using MadWizard.Desomnia.Network.Filter.Rules;
 using MadWizard.Desomnia.Network.Neighborhood;
 using MadWizard.Desomnia.Network.Neighborhood.Options;
-using MadWizard.Desomnia.Network.Neighborhood.Services;
 using MadWizard.Desomnia.Network.Watch;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetTools;
@@ -21,13 +20,28 @@ namespace MadWizard.Desomnia.Firewall.Tests
         private static readonly IPAddress Target = IPAddress.Parse("192.0.2.100");
         private static readonly IPService Service = new(IPProtocol.TCP, 8443);
 
-        [Fact]
-        public void MustAddsServiceFallbackAndSourcePermits()
+        private sealed class PayloadRule : FilterRule<IIPServicePayloadFilterContext>
         {
-            var rules = Compile(new TCPServiceFilterRule(8443)
-            {
-                Type = FilterRuleType.Must,
-                HostRules = [Host(FilterRuleType.Must, "192.0.2.10")]
+            public override bool Matches(IIPServicePayloadFilterContext context) => false;
+        }
+
+        [Theory]
+        [InlineData(FilterRuleType.Must)]
+        [InlineData(FilterRuleType.May)]
+        [InlineData(FilterRuleType.MustNot)]
+        public void PayloadRulesRemainOutsideNativeProjection(FilterRuleType type)
+        {
+            var rules = Compile(Host(FilterRuleType.Must, "192.0.2.10"), new PayloadRule { Type = type });
+            Assert.Equal(FirewallAction.Permit, Decide(rules, "192.0.2.10"));
+            Assert.Equal(FirewallAction.Block, Decide(rules, "192.0.2.11"));
+        }
+
+        [Fact]
+        public void MayAddsServiceFallbackAndSourcePermits()
+        {
+            var rules = Compile(new ServiceFilterRule { Service = new(IPProtocol.TCP, 8443),
+                Type = FilterRuleType.May,
+                HostRules = [Host(FilterRuleType.May, "192.0.2.10")]
             });
             Assert.Equal(2, rules.Length);
             Assert.Equal(FirewallAction.Permit, Decide(rules, "192.0.2.10"));
@@ -38,10 +52,9 @@ namespace MadWizard.Desomnia.Firewall.Tests
         [Fact]
         public void MustNotOnlyDoesNotIntroduceFallbackBlock()
         {
-            var rules = Compile(new TCPServiceFilterRule(8443)
-            {
+            var rules = Compile(new ServiceFilterRule { Service = new(IPProtocol.TCP, 8443),
                 Type = FilterRuleType.MustNot,
-                HostRules = [Host(FilterRuleType.Must, "192.0.2.10")]
+                HostRules = [Host(FilterRuleType.May, "192.0.2.10")]
             });
             Assert.Single(rules);
             Assert.Equal(FirewallAction.Block, Decide(rules, "192.0.2.10"));
@@ -49,18 +62,16 @@ namespace MadWizard.Desomnia.Firewall.Tests
         }
 
         [Fact]
-        public void NestedExclusionDoesNotBecomeAGlobalDeny()
+        public void AlternativeNestedExclusionDoesNotBecomeAGlobalDeny()
         {
             var rules = Compile(
-                new TCPServiceFilterRule(8443)
-                {
-                    Type = FilterRuleType.Must,
+                new ServiceFilterRule { Service = new(IPProtocol.TCP, 8443),
+                    Type = FilterRuleType.May,
                     HostRules = [Host(FilterRuleType.MustNot, "192.0.2.10")]
                 },
-                new TCPServiceFilterRule(8443)
-                {
-                    Type = FilterRuleType.Must,
-                    HostRules = [Host(FilterRuleType.Must, "192.0.2.10")]
+                new ServiceFilterRule { Service = new(IPProtocol.TCP, 8443),
+                    Type = FilterRuleType.May,
+                    HostRules = [Host(FilterRuleType.May, "192.0.2.10")]
                 });
             Assert.Equal(FirewallAction.Permit, Decide(rules, "192.0.2.10"));
         }
@@ -68,19 +79,18 @@ namespace MadWizard.Desomnia.Firewall.Tests
         [Fact]
         public void ProjectionAgreesWithPacketFilterAcrossRangeBoundaries()
         {
-            PacketFilterRule[] configured =
+            FilterRule[] configured =
             [
-                new TCPServiceFilterRule(8443)
-                {
-                    Type = FilterRuleType.Must,
+                new ServiceFilterRule { Service = new(IPProtocol.TCP, 8443),
+                    Type = FilterRuleType.May,
                     HostRules =
                     [
-                        new StaticHostRangeFilterRule { Type = FilterRuleType.Must, Range = IPAddressRange.Parse("192.0.2.8/29") },
+                        new StaticHostRangeFilterRule { Type = FilterRuleType.May, Range = IPAddressRange.Parse("192.0.2.8/29") },
                         Host(FilterRuleType.MustNot, "192.0.2.10")
                     ]
                 },
-                new TCPServiceFilterRule(8443) { Type = FilterRuleType.Must, HostRules = [Host(FilterRuleType.Must, "192.0.2.20")] },
-                new TCPServiceFilterRule(8443) { Type = FilterRuleType.MustNot, HostRules = [Host(FilterRuleType.Must, "192.0.2.12")] }
+                new ServiceFilterRule { Service = new(IPProtocol.TCP, 8443), Type = FilterRuleType.May, HostRules = [Host(FilterRuleType.May, "192.0.2.20")] },
+                new ServiceFilterRule { Service = new(IPProtocol.TCP, 8443), Type = FilterRuleType.MustNot, HostRules = [Host(FilterRuleType.May, "192.0.2.12")] }
             ];
             var rules = Compile(configured);
             var filter = new RuleFilter(configured);
@@ -91,7 +101,7 @@ namespace MadWizard.Desomnia.Firewall.Tests
                 {
                     PayloadPacket = new IPv4Packet(source, Target) { PayloadPacket = new TcpPacket(50000, 8443) }
                 };
-                Assert.Equal(!filter.ShouldFilter(new EthernetCapture(packet), default), Decide(rules, source.ToString()) == FirewallAction.Permit);
+                Assert.Equal(!filter.ShouldFilter(new DefaultFilterContextParser().CreateContext([new EthernetCapture(packet)], FlowDirection.Inbound)), Decide(rules, source.ToString()) == FirewallAction.Permit);
             }
         }
 
@@ -101,8 +111,8 @@ namespace MadWizard.Desomnia.Firewall.Tests
             var target = IPAddress.Parse("2001:db8::100");
             var rules = FirewallRuleCompiler.Compile([target], new(IPProtocol.TCP | IPProtocol.UDP, 53),
             [
-                new TCPServiceFilterRule(53) { Type = FilterRuleType.Must, HostRules = [Host(FilterRuleType.Must, "2001:db8::10")] },
-                new UDPServiceFilterRule(53) { Type = FilterRuleType.MustNot }
+                new ServiceFilterRule { Service = new(IPProtocol.TCP, 53), Type = FilterRuleType.May, HostRules = [Host(FilterRuleType.May, "2001:db8::10")] },
+                new ServiceFilterRule { Service = new(IPProtocol.UDP, 53), Type = FilterRuleType.MustNot, HostRules = [] }
             ]);
             Assert.Contains(rules, r => r.Service.Protocol == IPProtocol.TCP && r.Action == FirewallAction.Permit && r.Source.Contains(IPAddress.Parse("2001:db8::10")));
             Assert.Contains(rules, r => r.Service.Protocol == IPProtocol.UDP && r.Priority == FirewallPriority.Deny);
@@ -112,18 +122,17 @@ namespace MadWizard.Desomnia.Firewall.Tests
         [Fact]
         public void DynamicSourcesAreRejectedInsteadOfInstalledAsStaleAuthorization()
         {
-            using var range = (IDisposable)new NetworkHostRange();
-            Assert.Throws<NotSupportedException>(() => Compile(new TCPServiceFilterRule(8443)
-            {
-                Type = FilterRuleType.Must,
-                HostRules = [new DynamicHostRangeFilterRule { Type = FilterRuleType.Must, Range = (NetworkHostRange)range }]
+            using var range = (IDisposable)new NetworkHostRange("test") { Network = null! };
+            Assert.Throws<NotSupportedException>(() => Compile(new ServiceFilterRule { Service = new(IPProtocol.TCP, 8443),
+                Type = FilterRuleType.May,
+                HostRules = [new DynamicHostRangeFilterRule { Type = FilterRuleType.May, Range = (NetworkHostRange)range }]
             }));
         }
 
         [Fact]
         public async Task StartupInstallsOnlyStaticPhysicalLocalServicesAndShutdownReleasesThem()
         {
-            var network = new NetworkSegment { Device = null!, Logger = NullLogger<NetworkSegment>.Instance, LocalRange = null!, Ranges = null! };
+            var network = new NetworkSegment() { Device = null!, LocalRange = null!, Logger = NullLogger<NetworkSegment>.Instance };
             using var monitor = new NetworkMonitor { Name = "test", Options = default, Device = null!, Network = network, Janitor = null!, Pipeline = null!, Logger = NullLogger<NetworkMonitor>.Instance };
             var host = new TestLocalHost { Network = network };
             var watch = CreateWatch(host);
@@ -142,7 +151,7 @@ namespace MadWizard.Desomnia.Firewall.Tests
             Assert.Empty(backend.Rules); // filters are not resolved before discovery
             await service.AfterStartup();
             Assert.All(backend.Rules, r => Assert.Equal((ushort)8443, r.Service.Port));
-            Assert.Equal(2, backend.Rules.Count);
+            Assert.Single(backend.Rules);
             await service.Shutdown(NetworkShutdownReason.InterfaceDisconnected);
             Assert.True(backend.Released);
         }
@@ -158,9 +167,8 @@ namespace MadWizard.Desomnia.Firewall.Tests
         {
             var rules = FirewallRuleCompiler.Compile([IPAddress.Parse(target)], new(IPProtocol.TCP, 22),
             [
-                new TCPServiceFilterRule(22)
-                {
-                    Type = FilterRuleType.Must,
+                new ServiceFilterRule { Service = new(IPProtocol.TCP, 22),
+                    Type = FilterRuleType.May,
                     HostRules = [Host(FilterRuleType.MustNot, excluded)]
                 }
             ]);
@@ -180,9 +188,8 @@ namespace MadWizard.Desomnia.Firewall.Tests
             var target6 = IPAddress.Parse("2001:db8::100");
             var rules = FirewallRuleCompiler.Compile([Target, target6], Service,
             [
-                new TCPServiceFilterRule(8443)
-                {
-                    Type = FilterRuleType.Must,
+                new ServiceFilterRule { Service = new(IPProtocol.TCP, 8443),
+                    Type = FilterRuleType.May,
                     HostRules = [Host(FilterRuleType.MustNot, "192.0.2.10")]
                 }
             ]);
@@ -195,19 +202,17 @@ namespace MadWizard.Desomnia.Firewall.Tests
         public void OverlappingAlternativeShrinksTheEffectiveExclusion()
         {
             var rules = Compile(
-                new TCPServiceFilterRule(8443)
-                {
-                    Type = FilterRuleType.Must,
+                new ServiceFilterRule { Service = new(IPProtocol.TCP, 8443),
+                    Type = FilterRuleType.May,
                     HostRules =
                     [
-                        Range(FilterRuleType.Must, "192.0.2.0", "192.0.2.255"),
+                        Range(FilterRuleType.May, "192.0.2.0", "192.0.2.255"),
                         Range(FilterRuleType.MustNot, "192.0.2.40", "192.0.2.80")
                     ]
                 },
-                new TCPServiceFilterRule(8443)
-                {
-                    Type = FilterRuleType.Must,
-                    HostRules = [Range(FilterRuleType.Must, "192.0.2.60", "192.0.2.100")]
+                new ServiceFilterRule { Service = new(IPProtocol.TCP, 8443),
+                    Type = FilterRuleType.May,
+                    HostRules = [Range(FilterRuleType.May, "192.0.2.60", "192.0.2.100")]
                 });
             var permit = Assert.Single(rules, r => r.Action == FirewallAction.Permit);
             Assert.Equal(IPAddress.Parse("192.0.2.0"), permit.Source.Begin);
@@ -223,14 +228,12 @@ namespace MadWizard.Desomnia.Firewall.Tests
         public void AlternativeExclusionsBlockOnlyTheirIntersection()
         {
             var rules = Compile(
-                new TCPServiceFilterRule(8443)
-                {
-                    Type = FilterRuleType.Must,
+                new ServiceFilterRule { Service = new(IPProtocol.TCP, 8443),
+                    Type = FilterRuleType.May,
                     HostRules = [Range(FilterRuleType.MustNot, "192.0.2.40", "192.0.2.80")]
                 },
-                new TCPServiceFilterRule(8443)
-                {
-                    Type = FilterRuleType.Must,
+                new ServiceFilterRule { Service = new(IPProtocol.TCP, 8443),
+                    Type = FilterRuleType.May,
                     HostRules = [Range(FilterRuleType.MustNot, "192.0.2.60", "192.0.2.100")]
                 });
             var deny = Assert.Single(rules, r => r.Priority == FirewallPriority.Deny);
@@ -244,12 +247,11 @@ namespace MadWizard.Desomnia.Firewall.Tests
         public void IndependentHostPermitRescuesNestedExclusionButCannotOverrideIndependentDeny()
         {
             var rules = Compile(
-                new TCPServiceFilterRule(8443)
-                {
-                    Type = FilterRuleType.Must,
+                new ServiceFilterRule { Service = new(IPProtocol.TCP, 8443),
+                    Type = FilterRuleType.May,
                     HostRules = [Host(FilterRuleType.MustNot, "192.0.2.10")]
                 },
-                Host(FilterRuleType.Must, "192.0.2.10"),
+                Host(FilterRuleType.May, "192.0.2.10"),
                 Range(FilterRuleType.MustNot, "192.0.2.20", "192.0.2.30"));
             Assert.Equal(FirewallAction.Permit, Decide(rules, "192.0.2.10"));
             Assert.Equal(FirewallAction.Block, Decide(rules, "192.0.2.20"));
@@ -260,12 +262,11 @@ namespace MadWizard.Desomnia.Firewall.Tests
         public void ExceptionToOneDenyDoesNotPermitThroughAnotherDeny()
         {
             var rules = Compile(
-                new TCPServiceFilterRule(8443)
-                {
+                new ServiceFilterRule { Service = new(IPProtocol.TCP, 8443),
                     Type = FilterRuleType.MustNot,
                     HostRules =
                     [
-                        Range(FilterRuleType.Must, "192.0.2.0", "192.0.2.255"),
+                        Range(FilterRuleType.May, "192.0.2.0", "192.0.2.255"),
                         Host(FilterRuleType.MustNot, "192.0.2.10")
                     ]
                 },
@@ -279,7 +280,7 @@ namespace MadWizard.Desomnia.Firewall.Tests
         [Fact]
         public void MustForAnotherServiceStillRequiresFallbackWithoutPermits()
         {
-            var rules = Compile(new UDPServiceFilterRule(53) { Type = FilterRuleType.Must });
+            var rules = Compile(new ServiceFilterRule { Service = new(IPProtocol.UDP, 53), Type = FilterRuleType.May, HostRules = [] });
             Assert.Equal(FirewallPriority.Default, Assert.Single(rules).Priority);
         }
 
@@ -301,23 +302,24 @@ namespace MadWizard.Desomnia.Firewall.Tests
             var service = new IPService(protocol, 8443);
             for (int sample = 0; sample < 60; sample++)
             {
-                List<PacketFilterRule> configured = [];
+                List<FilterRule> configured = [];
                 for (int i = 0; i < sample % 6; i++)
                 {
-                    var type = (FilterRuleType)random.Next(2);
+                    var type = (FilterRuleType)random.Next(3);
                     if (random.Next(3) == 0)
                         configured.Add(NextRange(type));
                     else
                     {
                         HostFilterRule[] hosts = [.. Enumerable.Range(0, random.Next(5))
-                            .Select(_ => NextRange((FilterRuleType)random.Next(2)))];
-                        configured.Add(random.Next(2) == 0
-                            ? new TCPServiceFilterRule(8443) { Type = type, HostRules = hosts }
-                            : new UDPServiceFilterRule(8443) { Type = type, HostRules = hosts });
+                            .Select(_ => NextRange((FilterRuleType)random.Next(3)))];
+                        configured.Add(random.Next(3) == 0
+                            ? new ServiceFilterRule { Service = new(IPProtocol.TCP, 8443), Type = type, HostRules = hosts }
+                            : new ServiceFilterRule { Service = new(IPProtocol.UDP, 8443), Type = type, HostRules = hosts });
                     }
                 }
-                var projected = FirewallRuleCompiler.Compile([target], service, configured);
-                var filter = new RuleFilter(configured);
+                FilterRule[] rules = [.. configured];
+                var projected = FirewallRuleCompiler.Compile([target], service, rules);
+                var filter = new RuleFilter(rules);
                 for (int i = 0; i < 34; i++)
                 {
                     var source = Address(i);
@@ -325,9 +327,41 @@ namespace MadWizard.Desomnia.Firewall.Tests
                     ip.PayloadPacket = protocol == IPProtocol.TCP ? new TcpPacket(50000, 8443) : new UdpPacket(50000, 8443);
                     var packet = new EthernetPacket(PhysicalAddress.Parse("020000000001"),
                         PhysicalAddress.Parse("020000000002"), ipv6 ? EthernetType.IPv6 : EthernetType.IPv4) { PayloadPacket = ip };
-                    Assert.Equal(filter.ShouldFilter(new EthernetCapture(packet), default), Decide(projected, source.ToString()) == FirewallAction.Block);
+                    Assert.Equal(filter.ShouldFilter(new DefaultFilterContextParser().CreateContext([new EthernetCapture(packet)], FlowDirection.Inbound)), Decide(projected, source.ToString()) == FirewallAction.Block);
                 }
             }
+        }
+
+
+        [Fact]
+        public void MandatoryPredicatesIntersectAndMayStillRequiresAnAlternative()
+        {
+            var rules = Compile(
+                Range(FilterRuleType.Must, "192.0.2.0", "192.0.2.100"),
+                Range(FilterRuleType.Must, "192.0.2.50", "192.0.2.150"),
+                Host(FilterRuleType.May, "192.0.2.60"),
+                Host(FilterRuleType.May, "192.0.2.120"),
+                Host(FilterRuleType.MustNot, "192.0.2.70"));
+            Assert.Equal(FirewallAction.Permit, Decide(rules, "192.0.2.60"));
+            Assert.Equal(FirewallAction.Block, Decide(rules, "192.0.2.80"));
+            Assert.Equal(FirewallAction.Block, Decide(rules, "192.0.2.120"));
+            Assert.Equal(FirewallAction.Block, Decide(rules, "192.0.2.70"));
+        }
+
+        [Fact]
+        public void InheritedMandatoryOtherServiceCannotBeRescuedByMay()
+        {
+            var rules = Compile(
+                new ServiceFilterRule { Type = FilterRuleType.Must, Service = new(IPProtocol.UDP, 53), HostRules = [] },
+                Host(FilterRuleType.May, "192.0.2.10"));
+            Assert.Equal(FirewallAction.Block, Decide(rules, "192.0.2.10"));
+            Assert.DoesNotContain(rules, r => r.Action == FirewallAction.Permit);
+        }
+
+        [Fact]
+        public void SelectedServiceWithNoPredicatesIsAllowed()
+        {
+            Assert.Equal(FirewallAction.Permit, Decide(Compile(), "192.0.2.10"));
         }
 
         private static StaticHostRangeFilterRule Range(FilterRuleType type, string first, string last) =>
@@ -344,17 +378,17 @@ namespace MadWizard.Desomnia.Firewall.Tests
         {
             Host = host, Network = host.Network, Logger = NullLogger<NetworkHostWatch>.Instance,
             Scope = null!, Device = null!, AdvertiseOptions = default, HandoffOptions = default,
-            DemandOptions = default, DefaultFilterOptions = default,
+            DemandOptions = default, Parser = new DefaultFilterContextParser(),
             Filter = new(() => new RuleFilter([]))
         };
 
         private static void AddService(TestWatch host, ushort port, ServiceFlags flags)
         {
-            var service = new TransportNetworkService("test", new(IPProtocol.TCP, port));
+            var service = new NetworkService("test", new(IPProtocol.TCP, port)) { Properties = new Dictionary<string, string>() };
             host.Host.AddService(service, new(flags));
             host.StartTracking(new NetworkServiceWatch(service)
             {
-                Filter = new(() => new RuleFilter([new TCPServiceFilterRule(port) { Type = FilterRuleType.Must }]))
+                Parser = new DefaultFilterContextParser(), Filter = new(() => new RuleFilter([]))
             }, adopt: false);
         }
 
@@ -372,7 +406,7 @@ namespace MadWizard.Desomnia.Firewall.Tests
         }
 
         private static StaticHostFilterRule Host(FilterRuleType type, string ip) => new() { Type = type, Addresses = [IPAddress.Parse(ip)] };
-        private static FirewallRule[] Compile(params PacketFilterRule[] rules) => FirewallRuleCompiler.Compile([Target], Service, rules);
+        private static FirewallRule[] Compile(params FilterRule[] rules) => FirewallRuleCompiler.Compile([Target], Service, rules);
         private static FirewallAction? Decide(IEnumerable<FirewallRule> rules, string source) =>
             rules.Where(r => r.Source.Contains(IPAddress.Parse(source))).OrderByDescending(r => r.Priority).FirstOrDefault()?.Action;
     }

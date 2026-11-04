@@ -157,7 +157,7 @@ namespace MadWizard.Desomnia.Network.FRITZ.Discovery
 
         /// <summary>The FRITZ!Box <c>_tr064._tcp</c> TXT record carries the box' addresses as
         /// <c>ipv4=…</c>/<c>ipv6=…</c> entries; this is the authoritative, box-specific address.</summary>
-        private static (IPAddress? v4, IPAddress? v6) ExtractTXTAddresses(IDictionary<string, string> properties)
+        private static (IPAddress? v4, IPAddress? v6) ExtractTXTAddresses(IReadOnlyDictionary<string, string> properties)
         {
             IPAddress? ipv4 = null, ipv6 = null;
             if (properties.TryGetValue("ipv4", out string? s4))

@@ -6,7 +6,9 @@ using MadWizard.Desomnia.Network.Address;
 using MadWizard.Desomnia.Network.Capture;
 using MadWizard.Desomnia.Network.Configuration;
 using MadWizard.Desomnia.Network.Configuration.Interfaces;
+using MadWizard.Desomnia.Network.Configuration.Knocking;
 using MadWizard.Desomnia.Network.Configuration.Migration;
+using MadWizard.Desomnia.Network.Configuration.Services;
 using MadWizard.Desomnia.Network.Context;
 using MadWizard.Desomnia.Network.Context.Bridges;
 using MadWizard.Desomnia.Network.Datagram;
@@ -23,6 +25,7 @@ using MadWizard.Desomnia.Network.Logging;
 using MadWizard.Desomnia.Network.Manager;
 using MadWizard.Desomnia.Network.Manager.Guard;
 using MadWizard.Desomnia.Network.Middleware;
+using MadWizard.Desomnia.Network.Neighborhood;
 using MadWizard.Desomnia.Network.Reachability;
 using Microsoft.Extensions.Configuration;
 using NLog;
@@ -101,67 +104,47 @@ namespace MadWizard.Desomnia.Network
                 .SingleInstance()
                 .AsSelf();
 
-            // Capture pipeline //
-
-            builder.RegisterType<IPv4Reassembly>().As<IFragmentReassembly>().InstancePerNetwork();
-            builder.RegisterType<IPv6Reassembly>().As<IFragmentReassembly>().InstancePerNetwork();
-            builder.RegisterType<CapturePipeline>().AsSelf().InstancePerNetwork();
-
-            // Composites //
-
-            builder.RegisterComposite<CompositeVirtualMachineManager, IVirtualMachineManager>();
-
-            // Knock-Methods
-            builder.RegisterType<PlainTextKnockMethod>()
-                .Named<IKnockMethod>("plain")
-                .Named<IKnockDetector>("plain")
-                .AsImplementedInterfaces()
-                .SingleInstance();
-
-            // Network Context //
+            builder.RegisterType<InterfaceConfigurator>()
+                .As<INetworkService>().WithPriority(-1)
+                .InstancePerNetwork();
 
             builder.RegisterType<NetworkContext>()
                 .InstancePerOwned<NetworkContext>()
                 .AsSelf();
 
-            // Global Network Filters //
-
-            builder.RegisterType<TrafficFilterRequest>()
-                .InstancePerDependency()
+            builder.RegisterType<NetworkJanitor>()
+                .InstancePerNetwork()
                 .AsSelf();
-            builder.RegisterType<LocalPacketFilter>()
-                .AsImplementedInterfaces()
-                .InstancePerNetwork();
+            builder.RegisterType<NetworkSegment>()
+                .InstancePerNetwork()
+                .AsSelf();
 
-            // Packet Filters //
+            RegisterVirtualMachineSupport(builder);
 
-            // Stateless factory; child service scopes can replace the default registration.
-            // Context snapshots themselves must be recreated for every evaluation.
-            builder.RegisterType<DefaultFilterContextParser>()
-                .As<IFilterContextParser>()
-                .SingleInstance()
-                .PreserveExistingDefaults();
+            RegisterAuxiliaryServices(builder);
 
-            builder.RegisterType<RouterFilter>()
-                .As<IFilter>()
-                .InstancePerNetwork();
-            builder.RegisterType<RuleFilter>()
-                .As<IFilter>()
-                .InstancePerMatchingLifetimeScope(
-                    MatchingScopeLifetimeTags.NetworkHostLifetimeScopeTag,
-                    MatchingScopeLifetimeTags.NetworkServiceLifetimeScopeTag);
+            // THE pipeline
+            RegisterCapturePipeline(builder);
+            RegisterFilterPipeline(builder);
+            RegisterDemandPipeline(builder);
 
-            builder.RegisterComposite<CompositeFilter, IFilter>();
+            // Core Network Context Extensions //
 
-            // Network Services //
+            RegisterDynamicRangeSupport(builder);
+            RegisterHTTPServiceSupport(builder);
 
-            builder.RegisterType<InterfaceConfigurator>()
-                .As<INetworkService>().WithPriority(-1)
-                .InstancePerNetwork();
+            RegisterBridges(builder);
+        }
 
-            // The application-wide keeper of OS-level UDP sockets: DatagramServices registered
-            // with SocketMetadata are linked to it at construction (see DefaultDatagramSocket),
-            // and their socket closes again with its last user.
+        private static void RegisterVirtualMachineSupport(ContainerBuilder builder)
+        {
+            builder.RegisterComposite<CompositeVirtualMachineManager, IVirtualMachineManager>();
+        }
+
+        private static void RegisterAuxiliaryServices(ContainerBuilder builder)
+        {
+            // Share UDP port reservations between network scopes. The socket closes when
+            // its last reservation is released; DNS traffic is processed through capture.
             builder.RegisterType<UDPSocketService>()
                 .SingleInstance()
                 .AsSelf();
@@ -183,19 +166,56 @@ namespace MadWizard.Desomnia.Network
                 .AsImplementedInterfaces()
                 .InstancePerNetwork()
                 .AsSelf();
-            builder.RegisterType<DemandService>()
-                .AsImplementedInterfaces()
-                .InstancePerNetwork()
-                .AsSelf();
             builder.RegisterType<HandoffService>()
                 .AsImplementedInterfaces()
                 .InstancePerNetwork()
                 .AsSelf();
-            builder.RegisterType<KnockService>()
+        }
+
+        #region THE pipeline
+        private static void RegisterCapturePipeline(ContainerBuilder builder)
+        {
+            builder.RegisterType<CapturePipeline>().AsSelf().InstancePerNetwork();
+
+            // add IP fragmentation support
+            builder.RegisterType<IPv4Reassembly>().As<IFragmentReassembly>().InstancePerNetwork();
+            builder.RegisterType<IPv6Reassembly>().As<IFragmentReassembly>().InstancePerNetwork();
+        }
+        private static void RegisterFilterPipeline(ContainerBuilder builder)
+        {
+            // low-level BPF predicates 
+            builder.RegisterType<TrafficFilterRequest>()
+                .InstancePerDependency()
+                .AsSelf();
+
+            // low-level PCAP Filter
+            builder.RegisterType<LocalPacketFilter>()
+                .As<IDevicePacketFilter>()
+                .InstancePerNetwork();
+
+            // Stateless factory; child service scopes can replace the default registration.
+            // Context snapshots themselves must be recreated for every evaluation.
+            builder.RegisterType<DefaultFilterContextParser>()
+                .As<IFilterContextParser>()
+                .SingleInstance();
+
+            builder.RegisterComposite<CompositeFilter, IFilter>();
+
+            builder.RegisterType<RouterFilter>()
+                .As<IFilter>()
+                .InstancePerNetwork();
+            builder.RegisterType<RuleFilter>()
+                .As<IFilter>()
+                .InstancePerMatchingLifetimeScope(
+                    MatchingScopeLifetimeTags.NetworkHostLifetimeScopeTag,
+                    MatchingScopeLifetimeTags.NetworkServiceLifetimeScopeTag);
+        }
+        private static void RegisterDemandPipeline(ContainerBuilder builder)
+        {
+            builder.RegisterType<DemandService>()
                 .AsImplementedInterfaces()
                 .InstancePerNetwork()
                 .AsSelf();
-
 
             // Demand Triggers //
 
@@ -216,12 +236,36 @@ namespace MadWizard.Desomnia.Network
                 .InstancePerNetworkHost()
                 .AsSelf();
 
-            // --- Request Scope ---- //
-
             builder.RegisterType<DemandRequest>()
                 .InstancePerRequest()
                 .AsSelf();
+        }
+        #endregion
 
+        private static void RegisterDynamicRangeSupport(ContainerBuilder builder)
+        {
+            builder.RegisterType<KnockService>()
+                .AsImplementedInterfaces()
+                .InstancePerNetwork()
+                .AsSelf();
+
+            // Basic Authorization
+            builder.RegisterType<PlainTextKnockMethod>()
+                .Named<IKnockDetector>("plain")
+                .Named<IKnockMethod>("plain")
+                .AsImplementedInterfaces()
+                .SingleInstance();
+
+            builder.RegisterNetworkRangeType<DynamicRangeContext, DynamicHostRangeInfo>();
+        }
+
+        private static void RegisterHTTPServiceSupport(ContainerBuilder builder)
+        {
+            builder.RegisterNetworkServiceType<HTTPServiceContext, WatchedHTTPServiceInfo>();
+        }
+
+        private static void RegisterBridges(ContainerBuilder builder)
+        {
             // Make NetworkMonitors dynamically available. NOTE: the IInspectable
             // bridge is gone — inspection membership is handed over explicitly by
             // the NetworkInspectionBridge at MonitoringStarted/Stopped (§7.2); the

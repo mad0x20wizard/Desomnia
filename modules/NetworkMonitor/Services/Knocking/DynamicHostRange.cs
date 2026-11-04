@@ -2,7 +2,7 @@
 
 namespace MadWizard.Desomnia.Network.Knocking
 {
-    internal class DynamicHostRange : NetworkServiceHostRange
+    internal class DynamicHostRange(string name) : NetworkServiceHostRange(name)
     {
 
     }

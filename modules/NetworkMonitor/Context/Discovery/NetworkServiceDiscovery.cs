@@ -1,6 +1,5 @@
 ﻿using Autofac;
 using Autofac.Core;
-using MadWizard.Desomnia.Network.Configuration;
 using MadWizard.Desomnia.Network.Configuration.Options;
 using MadWizard.Desomnia.Network.Configuration.Services;
 using MadWizard.Desomnia.Network.Device.Filter;
@@ -13,32 +12,8 @@ namespace MadWizard.Desomnia.Network.Context
 {
     public partial class NetworkContext
     {
-        private static void RegisterServiceDiscovery(ContainerBuilder builder, NetworkMonitorConfig config)
+        private static void RegisterServiceDiscovery(ContainerBuilder builder)
         {
-            if (config.AutoDetect.HasFlag(AutoDiscoveryType.SleepProxy))
-            {
-                var reg = builder.RegisterType<SleepProxyDetector>()
-                    .WithParameter(TypedParameter.From(config.AutoTimeout))
-                    .SingleInstance()
-                    .AsSelf();
-
-                if (config.SleepProxyDiscovery.HasFlag(SleepProxyDiscoveryType.Eager))
-                {
-                    reg.As<IServiceDiscovery>();
-                }
-
-                else if (config.SleepProxyDiscovery.HasFlag(SleepProxyDiscoveryType.Lazy))
-                {
-                    // SleepProxyDetector has to be called first, so that the HandoffService can find any proxy
-                    reg.As<INetworkService>().WithPriority(-1);
-
-                    if (config.SleepProxyDiscovery.HasFlag(SleepProxyDiscoveryType.Fast))
-                    {
-                        reg.OnActivated(args => args.Instance.UseFirstSleepProxy = true);
-                    }
-                }
-            }
-
             builder.RegisterType<RemoteHostServiceDetector>()
                 .AsImplementedInterfaces()
                 .SingleInstance()

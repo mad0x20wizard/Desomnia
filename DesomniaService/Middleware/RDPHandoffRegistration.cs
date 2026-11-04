@@ -1,6 +1,6 @@
-﻿using Autofac;
+using Autofac;
 using Autofac.Core.Resolving.Pipeline;
-using MadWizard.Desomnia.Network.Handoff.Registration;
+using MadWizard.Desomnia.Network.Configuration.Services;
 using MadWizard.Desomnia.Network.Middleware;
 using MadWizard.Desomnia.Network.Neighborhood;
 using MadWizard.Desomnia.Network.Watch;
@@ -16,11 +16,11 @@ namespace MadWizard.Desomnia.Session.Middleware
         const string REG_TerminalServerPath = @"SYSTEM\CurrentControlSet\Control\Terminal Server";
         const string REG_PolicyPath = @"SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services";
 
-        protected override IEnumerable<HandoffServiceInfo> HandoffServices(ResolveRequestContext context, LocalHostWatch watch)
+        protected override IEnumerable<WatchedServiceInfo> HandoffServices(ResolveRequestContext context, LocalHostWatch watch)
         {
             if (watch.Host is LocalHost && DeterminePort(context) is ushort port)
             {
-                yield return new HandoffServiceInfo(watch.AdvertiseOptions)
+                yield return new WatchedServiceInfo
                 {
                     Name = "RDP",
                     ServiceName = "rdp", // use "ms-wbt-server" ??

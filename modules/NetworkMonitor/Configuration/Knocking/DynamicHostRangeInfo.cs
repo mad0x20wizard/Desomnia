@@ -1,4 +1,4 @@
-﻿using MadWizard.Desomnia.Network.Configuration.Filter;
+using MadWizard.Desomnia.Network.Configuration.Filter;
 using MadWizard.Desomnia.Network.Configuration.Hosts;
 using MadWizard.Desomnia.Network.Knocking.Secrets;
 using System.Net;
@@ -6,7 +6,7 @@ using System.Text;
 
 namespace MadWizard.Desomnia.Network.Configuration.Knocking
 {
-    public class DynamicHostRangeInfo : NetworkHostRangeInfo
+    public class DynamicHostRangeInfo : NetworkHostRangeInfo, IFilterRuleInfoCollection
     {
         public string?                  KnockMethod     { get; set; }
 
@@ -21,13 +21,66 @@ namespace MadWizard.Desomnia.Network.Configuration.Knocking
 
         public IList<SharedSecretData>  SharedSecret    { get; set; } = [];
 
-        // Packet Filter Rules
-
-        // Source Host Filter Rules
+        // Filter rules
         public IList<HostFilterRuleInfo> HostFilterRule { get; set; } = [];
         public IList<HostRangeFilterRuleInfo> HostRangeFilterRule { get; set; } = [];
-        // Destination Service Filter Rules
         public IList<ServiceFilterRuleInfo> ServiceFilterRule { get; set; } = [];
+
+        #region IFilterRuleInfoCollection
+        public virtual void Add(IFilterRuleInfo rule)
+        {
+            if (((IFilterRuleInfoCollection)this).IsReadOnly)
+                throw new NotSupportedException("The filter rule collection is read-only.");
+
+            switch (rule)
+            {
+                case HostFilterRuleInfo host:
+                    HostFilterRule.Add(host);
+                    break;
+
+                case HostRangeFilterRuleInfo range:
+                    HostRangeFilterRule.Add(range);
+                    break;
+
+                case ServiceFilterRuleInfo service:
+                    ServiceFilterRule.Add(service);
+                    break;
+
+                default:
+                    throw new ArgumentException($"Filter rule '{rule.GetType().Name}' is not supported by '{GetType().Name}'.", nameof(rule));
+            }
+        }
+
+        public virtual bool Remove(IFilterRuleInfo rule)
+        {
+            if (((IFilterRuleInfoCollection)this).IsReadOnly)
+                throw new NotSupportedException("The filter rule collection is read-only.");
+
+            switch (rule)
+            {
+                case HostFilterRuleInfo host:
+                    return HostFilterRule.Remove(host);
+
+                case HostRangeFilterRuleInfo range:
+                    return HostRangeFilterRule.Remove(range);
+
+                case ServiceFilterRuleInfo service:
+                    return ServiceFilterRule.Remove(service);
+            }
+
+            return false;
+        }
+
+        public virtual IEnumerator<IFilterRuleInfo> GetEnumerator()
+        {
+            foreach (var rule in HostFilterRule)
+                yield return rule;
+            foreach (var rule in HostRangeFilterRule)
+                yield return rule;
+            foreach (var rule in ServiceFilterRule)
+                yield return rule;
+        }
+        #endregion
     }
 
     public class SharedSecretData : KeyData

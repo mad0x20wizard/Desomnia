@@ -1,15 +1,14 @@
-﻿using Autofac;
+using Autofac;
+using Autofac.Core.Resolving.Pipeline;
 using Autofac.Features.Metadata;
-using MadWizard.Desomnia;
 using MadWizard.Desomnia.Events;
 using MadWizard.Desomnia.Network.Configuration;
 using MadWizard.Desomnia.Network.Configuration.Options;
 using MadWizard.Desomnia.Network.Context.Parameters;
-using MadWizard.Desomnia.Network.Context.Watch;
-using MadWizard.Desomnia.Network.Datagram;
 using MadWizard.Desomnia.Network.Device;
 using MadWizard.Desomnia.Network.Device.Filter;
-using MadWizard.Desomnia.Network.Filter.Rules;
+using MadWizard.Desomnia.Network.Discovery;
+using MadWizard.Desomnia.Network.Discovery.BuiltIn;
 using MadWizard.Desomnia.Network.Interface.Configuration;
 using MadWizard.Desomnia.Network.Logging;
 using MadWizard.Desomnia.Network.Manager;
@@ -18,11 +17,13 @@ using MadWizard.Desomnia.Network.Naming;
 using MadWizard.Desomnia.Network.Naming.Resolver;
 using MadWizard.Desomnia.Network.Neighborhood;
 using MadWizard.Desomnia.Network.SleepProxy;
+using MadWizard.Desomnia.Network.SleepProxy.Middleware;
+using MadWizard.Desomnia.Network.SleepProxy.Middleware.Registration;
+using MadWizard.Desomnia.Network.SleepProxy.Protocol;
 using MadWizard.Desomnia.Network.SleepProxy.Registration;
 using MadWizard.Desomnia.Network.Trace;
 using Microsoft.Extensions.Logging;
 using Nito.Disposables;
-using System.Net;
 
 namespace MadWizard.Desomnia.Network.Context
 {
@@ -35,6 +36,8 @@ namespace MadWizard.Desomnia.Network.Context
         public NetworkMonitorConfig Config { get; init; }
 
         public IEnumerable<PluginModule> Plugins { get; private init; }
+
+        public IEnumerable<NetworkRangeContext> Ranges => _rangeContexts;
 
         public NetworkDevice    Device      { get => field ??= Scope.Resolve<NetworkDevice>();  }
         public NetworkSegment   Network     { get => field ??= Scope.Resolve<NetworkSegment>(); }
@@ -85,7 +88,7 @@ namespace MadWizard.Desomnia.Network.Context
         }
 
         private readonly IList<NetworkHostContext> _hostContexts = [];
-        private readonly IList<NetworkKnockContext> _knockContexts = [];
+        private readonly IList<NetworkRangeContext> _rangeContexts = [];
 
         public NetworkContext(ILifetimeScope parent, NetworkMonitorConfig config, INetworkInterface @interface) : base(parent)
         {
@@ -117,188 +120,233 @@ namespace MadWizard.Desomnia.Network.Context
                     .SingleInstance()
                     .AsSelf();
 
-                builder.RegisterType<NetworkDevice>()
-                    .OnPreparing(e => e.Parameters = [TypedParameter.From(@interface)])
-                    .ConfigurePipeline(p => p.Use(new DefaultDeviceSelector()))
-                    .SingleInstance()
-                    .AsSelf();
-
-                builder.RegisterType<NetworkSegment>()
-                    .SingleInstance()
-                    .AsSelf();
-
-                builder.RegisterType<DroppedPacketReporter>().AutoActivate()
-                    .WithParameter(TypedParameter.From(TimeSpan.FromSeconds(5)))
-                    .SingleInstance()
-                    .AsSelf();
-
-                // Child Contexts
-                builder.RegisterType<NetworkHostContext>()
-                    .WithParameter(TypedParameter.From(config))
-                    .InstancePerDependency()
-                    .ExternallyOwned()
-                    .AsSelf();
-                builder.RegisterType<NetworkRouterContext>()
-                    .WithParameter(TypedParameter.From(config))
-                    .InstancePerDependency()
-                    .ExternallyOwned()
-                    .AsSelf();
-                builder.RegisterType<NetworkServiceContext>()
-                    .ConfigurePipeline(p => p.Use(new DefaultNetworkServiceOptions(config)))
-                    .InstancePerDependency()
-                    .ExternallyOwned()
-                    .AsSelf();
-                builder.RegisterType<NetworkKnockContext>()
-                    .WithParameter(TypedParameter.From(config))
-                    .InstancePerDependency()
-                    .ExternallyOwned()
-                    .AsSelf();
-
-                builder.RegisterType<NetworkJanitor>()
-                    .SingleInstance()
-                    .AsSelf();
+                RegisterDevice(builder, @interface);
+                RegisterDeviceConfigurators(builder, config);
 
                 builder.Register(_ => config.MakeReassemblyOptions()).AsSelf().SingleInstance();
 
                 if (config.MakeBPFOptions() is BPFOptions bpf)
                 {
-                    builder.RegisterType<BerkeleyPacketFilter>()
-                        .OnPreparing(e => e.Parameters = [.. e.Parameters, TypedParameter.From(bpf)])
-                        .ConfigurePipeline(p => p.Use(new DefaultBPFLimit()))
-                        .WithPriority(1)
-                        .AsImplementedInterfaces()
-                        .InstancePerNetwork()
-                        .AsSelf();
+                    RegisterBerkeleyPacketFilter(builder, bpf);
                 }
 
-                if (config.Where(h => h.Trace) is var tracedHosts && tracedHosts.Any())
-                {
-                    string[] hosts = [.. tracedHosts.Select(h => h.Name)];
+                RegisterContexts(builder, config);
+                RegisterServices(builder);
 
-                    builder.RegisterType<TraceService>()
-                        .WithParameter(TypedParameter.From(new TraceService.Options() { Hosts = hosts }))
-                        .AsImplementedInterfaces()
-                        .InstancePerNetwork();
-                }
+                RegisterMulticastDNS(builder, config.AdvertiseUnicast);
+                RegisterSleepProxy(builder, config);
 
-                var mdns = builder.RegisterType<MulticastDNSService>()
-                    .AsImplementedInterfaces()
-                    .SingleInstance()
-                    .AsSelf();
-
-                mdns.OnActivated(args =>
-                {
-                    args.Instance.ForceUnicast = config.AdvertiseUnicast;
-                });
-
-                builder.RegisterType<HostnameResolver>()
-                    .AsImplementedInterfaces()
-                    .SingleInstance();
-                builder.RegisterType<ServiceResolver>()
-                    .AsImplementedInterfaces()
-                    .SingleInstance();
-
-                builder.RegisterType<MulticastServiceBrowser>()
-                    .AsImplementedInterfaces() // IMulticastDNSListener
-                    .SingleInstance()
-                    .AsSelf();
-
-                RegisterTrafficFilter(builder, new UDPTrafficType(MulticastDNSService.MulticastPort));
-
-                builder.RegisterType<SleepProxyRegistration>()
-                    .ConfigurePipeline(p => p.Use(new DefaultSleepProxyRegistration()))
-                    .InstancePerDependency()
-                    .AsSelf();
-
-                builder.RegisterType<SleepProxyRegistrationMessageBurst>()
-                    .ConfigurePipeline(p => p.Use(new MTUSleepProxyMessageSplitter()))
-                    .InstancePerDependency()
-                    .AsSelf();
-
-                if (config.WatchMode == WatchMode.Promiscuous)
-                {
-                    builder.RegisterType<PromiscuousModeMutex>()
-                        .WithParameter(TypedParameter.From(config.PingTimeout))
-                        .AsImplementedInterfaces()
-                        .InstancePerNetwork()
-                        .AsSelf();
-
-                    if (config.ShouldAdvertiseSleepProxy)
-                    {
-                        // The sleep proxy also receives its registrations through an OS socket
-                        // (kernel-reassembled datagrams). Its port is reserved up-front -- the SRV
-                        // record and the BPF whitelist need it -- and a configured port may coexist
-                        // with other binders on the OS; the resolver is linked to the socket at
-                        // construction via its registration metadata, and the socket closes with
-                        // its last user.
-                        bool sharedPort = Config.SleepProxyPort is not null;
-
-                        ushort port = parent.Resolve<UDPSocketService>().Reserve(Config.SleepProxyPort, sharedPort);
-
-                        var service = new DesomniaSleepProxyService(port)
-                        {
-                            Metrics = Config.SleepProxyMetrics,
-
-                            // Advertise which implementation is proxying, and its version -- so a browser can tell
-                            // Desomnia apart from Apple's Bonjour Sleep Proxy (which doesn't publish these).
-
-                            Properties =
-                            {
-                                ["impl"]    = ProductInfo.Name,
-                                ["ver"]     = ProductInfo.Version
-                            }
-                        };
-
-                        RegisterTrafficFilter(builder, new UDPTrafficType(((IPService)service).Port));
-
-                        builder.RegisterType<SleepProxyLease>()
-                            .InstancePerDependency()
-                            .AsSelf();
-
-                        builder.RegisterType<SleepProxyRegistrar>()
-                            .WithParameter(TypedParameter.From(config.AutoDetect))
-                            .WithParameter(TypedParameter.From(config.MakeSleepProxyOptions()))
-                            .SingleInstance()
-                            .AsSelf();
-
-                        builder.RegisterType<SleepProxyResolver>()
-                            .WithParameter(new LocalHostParameter<NetworkHost>())
-                            .WithParameter(TypedParameter.From<SleepProxyService>(service))
-                            .WithMetadata<DatagramService.SocketMetadata>(meta => meta
-                                .For(m => m.Port, port)
-                                .For(m => m.Shared, sharedPort))
-                            .ConfigurePipeline(p => p.Use(new DatagramSocketLink())) // TODO: remove metadata and set this directly in DatagramSocketLink?
-                            .AsImplementedInterfaces()
-                            .SingleInstance();
-                    }
-                }
-
-                if ((config.AllowOffload ?? config.DefaultProtocolOffload()) is OffloadProtocol offload)
-                {
-                    var build = builder.RegisterType<OffloadConfigurator>()
-                        .WithParameter(TypedParameter.From(offload))
-                        .As<Configurator>()
-                        .InstancePerNetwork();
-                }
-
-                if ((config.AllowWakeOnLAN ?? config.DefaultWakeOnLANMode()) is WakeOnLANMode wol)
-                {
-                    var build = builder.RegisterType<WakeOnLANConfigurator>()
-                        .WithParameter(TypedParameter.From(wol))
-                        .As<Configurator>()
-                        .InstancePerNetwork();
-                }
-
+                RegisterHostRangeDiscovery(builder, config);
                 RegisterRouterDiscovery(builder, config);
                 RegisterAddressDiscovery(builder, config);
-                RegisterServiceDiscovery(builder, config);
+                RegisterServiceDiscovery(builder);
 
                 RegisterFilters(builder, config);
                 RegisterTrafficFilters(builder, config);
-                RegisterHostRanges(builder, config);
+
+
+                RegisterTraceService(builder, config);
 
                 RegisterPlugins(builder);
             });
+        }
+
+        private static void RegisterDevice(ContainerBuilder builder, INetworkInterface @interface)
+        {
+            builder.RegisterType<NetworkDevice>()
+                .OnPreparing(e => e.Parameters = [TypedParameter.From(@interface)])
+                .ConfigurePipeline(p => p.Use(new DefaultDeviceSelector()))
+                .SingleInstance()
+                .AsSelf();
+
+            builder.RegisterType<DroppedPacketReporter>().AutoActivate()
+                .WithParameter(TypedParameter.From(TimeSpan.FromSeconds(5)))
+                .SingleInstance()
+                .AsSelf();
+        }
+
+        private static void RegisterDeviceConfigurators(ContainerBuilder builder, NetworkMonitorConfig config)
+        {
+            if ((config.AllowOffload ?? config.DefaultProtocolOffload()) is OffloadProtocol offload)
+            {
+                builder.RegisterType<OffloadConfigurator>()
+                    .WithParameter(TypedParameter.From(offload))
+                    .As<Configurator>()
+                    .SingleInstance();
+            }
+
+            if ((config.AllowWakeOnLAN ?? config.DefaultWakeOnLANMode()) is WakeOnLANMode wol)
+            {
+                builder.RegisterType<WakeOnLANConfigurator>()
+                     .WithParameter(TypedParameter.From(wol))
+                     .As<Configurator>()
+                     .SingleInstance();
+            }
+        }
+
+        private static void RegisterContexts(ContainerBuilder builder, NetworkMonitorConfig config)
+        {
+            builder.RegisterType<NetworkHostContext>()
+                .WithParameter(TypedParameter.From(config))
+                .InstancePerDependency()
+                .ExternallyOwned()
+                .AsSelf();
+
+            builder.RegisterType<NetworkRouterContext>()
+                .WithParameter(TypedParameter.From(config))
+                .InstancePerDependency()
+                .ExternallyOwned()
+                .AsSelf();
+
+            builder.RegisterNetworkRangeType();
+            builder.RegisterNetworkServiceType()
+                .ConfigurePipeline(p => p.Use(new DefaultNetworkServiceOptions(config)));
+        }
+
+        internal static void RegisterServices(ContainerBuilder builder)
+        {
+            builder.RegisterMiddleware<NetworkService>(new DefaultNetworkService(), MiddlewareInsertionMode.EndOfPhase);
+
+            builder.RegisterType<NetworkService>()
+                .InstancePerDependency()
+                .AsSelf();
+        }
+
+        private static void RegisterTraceService(ContainerBuilder builder, NetworkMonitorConfig config)
+        {
+            if (config.Where(h => h.Trace) is var tracedHosts && tracedHosts.Any())
+            {
+                string[] hosts = [.. tracedHosts.Select(h => h.Name)];
+
+                builder.RegisterType<TraceService>()
+                    .WithParameter(TypedParameter.From(new TraceService.Options() { Hosts = hosts }))
+                    .AsImplementedInterfaces()
+                    .InstancePerNetwork();
+            }
+        }
+
+        private static void RegisterBerkeleyPacketFilter(ContainerBuilder builder, BPFOptions options)
+        {
+            // maybe add TrafficRequest here too
+
+            builder.RegisterType<BerkeleyPacketFilter>()
+                .OnPreparing(e => e.Parameters = [.. e.Parameters, TypedParameter.From(options)])
+                .ConfigurePipeline(p => p.Use(new DefaultBPFLimit()))
+                .WithPriority(1)
+                .AsImplementedInterfaces()
+                .InstancePerNetwork()
+                .AsSelf();
+        }
+
+        private void RegisterMulticastDNS(ContainerBuilder builder, bool unicast)
+        {
+            var mdns = builder.RegisterType<MulticastDNSService>()
+                .AsImplementedInterfaces()
+                .SingleInstance()
+                .AsSelf();
+
+            mdns.OnActivated(args =>
+            {
+                args.Instance.ForceUnicast = unicast;
+            });
+
+            builder.RegisterType<MulticastServiceBrowser>()
+                .AsImplementedInterfaces() // IMulticastDNSListener
+                .SingleInstance()
+                .AsSelf();
+
+            // Individual Resolvers
+            builder.RegisterType<HostnameResolver>()
+                .AsImplementedInterfaces()
+                .SingleInstance();
+            builder.RegisterType<ServiceResolver>()
+                .AsImplementedInterfaces()
+                .SingleInstance();
+
+            RegisterTrafficFilter(builder, new UDPTrafficType(MulticastDNSService.MulticastPort));
+        }
+
+        internal static void RegisterSleepProxy(ContainerBuilder builder, NetworkMonitorConfig config)
+        {
+            RegisterSleepProxyServices(builder);
+
+            builder.RegisterType<SleepProxyExtensionRegistry>().SingleInstance();
+
+            // Shared client/server registration
+            builder.RegisterType<SleepProxyRegistration>()
+                .ConfigurePipeline(p => p.Use(new DefaultSleepProxyRegistration()))
+                .InstancePerDependency()
+                .AsSelf();
+            builder.RegisterType<SleepProxyRegistrationMessageBurst>()
+                .ConfigurePipeline(p => p.Use(new MTUSleepProxyMessageSplitter()))
+                .InstancePerDependency()
+                .AsSelf();
+
+            if (config.AutoDetect.HasFlag(AutoDiscoveryType.SleepProxy))
+            {
+                RegisterSleepProxyDetector(builder, config);
+            }
+
+            if (config.ShouldAdvertiseSleepProxy)
+            {
+                builder.RegisterType<LocalDesomniaSleepProxyService>()
+                    .WithParameter(TypedParameter.From(config.SleepProxyMetrics))
+                    .ConfigurePipeline(p => p.Use(new LocalSleepProxyService(config.SleepProxyPort)))
+                    .SingleInstance()
+                    .AsSelf();
+
+                builder.RegisterType<SleepProxyResolver>()
+                    .WithParameter(new LocalHostParameter())
+                    .AsImplementedInterfaces()
+                    .SingleInstance();
+
+                builder.RegisterType<SleepProxyRegistrar>()
+                    .WithParameter(TypedParameter.From(config.MakeSleepProxyOptions()))
+                    .SingleInstance()
+                    .AsSelf();
+
+                builder.RegisterType<SleepProxyLease>()
+                    .InstancePerDependency()
+                    .AsSelf();
+            }
+        }
+
+        private static void RegisterSleepProxyServices(ContainerBuilder builder)
+        {
+            builder.RegisterType<SleepProxyService>()
+                .PropertiesAutowired()
+                .InstancePerDependency()
+                .AsSelf();
+            builder.RegisterType<DesomniaSleepProxyService>()
+                .PropertiesAutowired()
+                .InstancePerDependency()
+                .AsSelf();
+
+            builder.RegisterMiddleware<NetworkService>(new RemoteSleepProxyService(), MiddlewareInsertionMode.EndOfPhase);
+        }
+
+        private static void RegisterSleepProxyDetector(ContainerBuilder builder, NetworkMonitorConfig config)
+        {
+            var reg = builder.RegisterType<SleepProxyDetector>()
+                .WithParameter(TypedParameter.From(config.AutoTimeout))
+                .SingleInstance()
+                .AsSelf();
+
+            if (config.SleepProxyDiscovery.HasFlag(SleepProxyDiscoveryType.Eager))
+            {
+                reg.As<IServiceDiscovery>();
+            }
+
+            else if (config.SleepProxyDiscovery.HasFlag(SleepProxyDiscoveryType.Lazy))
+            {
+                // SleepProxyDetector has to be called first, so that the HandoffService can find any proxy
+                reg.As<INetworkService>().WithPriority(-1);
+
+                if (config.SleepProxyDiscovery.HasFlag(SleepProxyDiscoveryType.Fast))
+                {
+                    reg.OnActivated(args => args.Instance.UseFirstSleepProxy = true);
+                }
+            }
         }
 
         private void RegisterPlugins(ContainerBuilder builder)
@@ -330,21 +378,6 @@ namespace MadWizard.Desomnia.Network.Context
             }).As(typeof(ILogger<>)).InstancePerLifetimeScope();
 
             //builder.RegisterGenericDecorator(typeof(LoggerContextDecorator<>), typeof(ILogger<>));
-        }
-
-        private void RegisterFilters(ContainerBuilder builder, NetworkMonitorConfig config)
-        {
-            builder.RegisterType<StaticHostFilterRule>().AsSelf();
-            builder.RegisterType<DynamicHostFilterRule>().AsImplementedInterfaces().AsSelf();
-            builder.RegisterType<StaticHostRangeFilterRule>().AsSelf();
-            builder.RegisterType<DynamicHostRangeFilterRule>().AsSelf();
-
-            RegisterHostFilters(builder, config.HostFilterRule);
-            RegisterHostRangeFilters(builder, config.HostRangeFilterRule);
-            RegisterEveryHostFilter(builder, config.EveryHostFilterRule);
-            RegisterForeignHostFilter(builder, config.ForeignHostFilterRule);
-            RegisterServiceFilters(builder, config.ServiceFilterRules);
-            RegisterPingFilter(builder, config.PingFilterRule);
         }
 
         private void RegisterTrafficFilters(ContainerBuilder builder, NetworkMonitorConfig config)
@@ -382,7 +415,7 @@ namespace MadWizard.Desomnia.Network.Context
         {
             foreach (var ctx in _hostContexts.ToArray())
                 ctx.Dispose();
-            foreach (var ctx in _knockContexts.ToArray())
+            foreach (var ctx in _rangeContexts.ToArray())
                 ctx.Dispose();
 
             base.Dispose();

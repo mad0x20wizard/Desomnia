@@ -41,12 +41,7 @@ namespace MadWizard.Desomnia.Network.HyperV
                 .AsSelf();
 
             // overwrite pcap device selection for NetworkDevice
-            builder.ComponentRegistryBuilder.Registered += (sender, args) =>
-            {
-                if (args.ComponentRegistration.IsLimitedTo<NetworkDevice>())
-                    args.ComponentRegistration.PipelineBuilding += (_, pipeline) =>
-                        pipeline.Use(new HyperVDeviceDetector{ WatchVirtualTraffic = _watchTraffic });
-            };
+            builder.RegisterMiddleware<NetworkDevice>(new HyperVDeviceDetector { WatchVirtualTraffic = _watchTraffic });
         }
     }
 }

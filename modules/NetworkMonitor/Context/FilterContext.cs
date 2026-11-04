@@ -1,6 +1,6 @@
-﻿using Autofac;
+using Autofac;
+using Autofac.Builder;
 using MadWizard.Desomnia.Network.Configuration.Filter;
-using MadWizard.Desomnia.Network.Configuration.Hosts;
 using MadWizard.Desomnia.Network.Context.Parameters;
 using MadWizard.Desomnia.Network.Device.Filter;
 using MadWizard.Desomnia.Network.Filter;
@@ -9,156 +9,157 @@ using MadWizard.Desomnia.Network.Neighborhood;
 using NetTools;
 using System.Collections.Concurrent;
 using System.Net;
+using System.Reactive.Disposables;
 
 namespace MadWizard.Desomnia.Network.Context
 {
     public abstract class FilterContext : Context
     {
-        /// <summary> This is to create isolated filters. </summary>
-        private string? _tagName;
-
         private readonly bool _needsTCPData;
 
-        private readonly ConcurrentBag<HostFilterRuleInfo> _dynamicHostFilters = [];
+        private readonly ConcurrentBag<string> _dynamicHostFilters = [];
 
-        protected FilterContext(ILifetimeScope parent, string? tagName = null)
+        protected FilterContext(ILifetimeScope parent)
         {
             _needsTCPData = parent.ResolveOptional<SystemUsageInspector>() is not null;
-
-            _tagName = tagName;
         }
 
-        protected void RegisterTaggedPacketRuleFilter(ContainerBuilder builder)
+        protected void PreventUsingParentFilterRules(ContainerBuilder builder)
         {
-            builder.RegisterComposite<RuleFilter, IFilter>()
-                .WithParameter(new FilterRulesParameter(_tagName));
+            builder.UseTaggedFilterRules(Guid.NewGuid().ToString("N"));
         }
 
         protected void RegisterFilters(ContainerBuilder builder, IFilterInfo info)
         {
-            RegisterHostFilters(builder, info.HostFilterRule);
-            RegisterHostRangeFilters(builder, info.HostRangeFilterRule);
-            RegisterEveryHostFilter(builder, info.EveryHostFilterRule);
-            RegisterForeignHostFilter(builder, info.ForeignHostFilterRule);
-            RegisterServiceFilters(builder, info.ServiceFilterRules);
-            RegisterPingFilter(builder, info.PingFilterRule);
+            RegisterFilterRules(builder, info.FilterRules);
         }
 
-        protected void RegisterHostFilters(ContainerBuilder builder, IEnumerable<HostFilterRuleInfo> filters)
+        protected bool RegisterFilterRules(ContainerBuilder builder, IEnumerable<IFilterRuleInfo> rules)
         {
-            foreach (var filter in filters)
+            bool needsPayload = false;
+
+            foreach (var rule in rules)
+                needsPayload |= RegisterFilterRule(builder, rule);
+
+            return needsPayload;
+        }
+
+        protected virtual bool RegisterFilterRule(ContainerBuilder builder, IFilterRuleInfo rule)
+        {
+            switch (rule)
             {
-                RegisterHostFilter(builder, filter);
+                case HostFilterRuleInfo host:
+                    RegisterHostFilter(builder, host);
+                    break;
+
+                case HostRangeFilterRuleInfo range:
+                    RegisterHostRangeFilter(builder, range);
+                    break;
+
+                case ForeignHostFilterRuleInfo foreign:
+                    RegisterManyHostFilter<ForeignHostFilterRule>(builder, foreign);
+                    break;
+
+                case EveryHostFilterRuleInfo every:
+                    RegisterManyHostFilter<EveryHostFilterRule>(builder, every);
+                    break;
+
+                case ServiceFilterRuleInfo service:
+                    RegisterServiceFilter(builder, service);
+                    break;
+
+                case PingFilterRuleInfo ping:
+                    RegisterPingFilter(builder, ping);
+                    break;
+
+                default:
+                    throw new NotSupportedException($"Filter rule '{rule.GetType().FullName}' is not supported by '{GetType().Name}'.");
             }
+
+            return false;
+        }
+
+        protected IRegistrationBuilder<T, ConcreteReflectionActivatorData, SingleRegistrationStyle> RegisterRule<T>(
+            ContainerBuilder builder, IFilterRuleInfo info) where T : FilterRule
+        {
+            RememberDynamicHostFilters([info]);
+
+            return builder.RegisterFilterRule<T>(info.Type);
+        }
+
+        protected NestedFilterRulesParameter<T> RegisterNestedFilterRules<T>(ContainerBuilder builder, IEnumerable<IFilterRuleInfo> rules) where T : FilterRule
+        {
+            NestedFilterRulesParameter<T> nested;
+
+            using (builder.RegisterNestedFilterRules(out nested))
+            {
+                foreach (var rule in rules)
+                {
+                    RegisterFilterRule(builder, rule);
+                }
+            }
+
+            return nested;
         }
 
         protected void RegisterHostFilter(ContainerBuilder builder, HostFilterRuleInfo filter)
         {
             if (filter.IsDynamic)
             {
-                builder.RegisterType<DynamicHostFilterRule>()
-                    .WithParameter(TypedParameter.From(filter.Type))
-                    .WithParameter(NetworkHostParameter<NetworkHost>.FindBy(filter.Name!))
-                    .As<FilterRule>().As<HostFilterRule>()
-                    .WithMetadata("tag", _tagName)
-                    .AsImplementedInterfaces()
-                    .SingleInstance();
-
-                _dynamicHostFilters.Add(filter);
+                RegisterRule<DynamicHostFilterRule>(builder, filter)
+                    .WithParameter(NetworkHostParameter<NetworkHost>.FindBy(filter.Name!));
             }
             else
             {
-                builder.RegisterType<StaticHostFilterRule>()
-                    .WithParameter(TypedParameter.From(filter.Type))
-                    .WithParameter(TypedParameter.From(filter.IPAddresses))
-                    .As<FilterRule>().As<HostFilterRule>()
-                    .WithMetadata("tag", _tagName)
-                    .SingleInstance();
-            }
-        }
-
-        protected void RegisterHostRangeFilters(ContainerBuilder builder, IEnumerable<HostRangeFilterRuleInfo> filters)
-        {
-            foreach (var filter in filters)
-            {
-                RegisterHostRangeFilter(builder, filter);
+                RegisterRule<StaticHostFilterRule>(builder, filter)
+                    .WithParameter(TypedParameter.From(filter.IPAddresses));
             }
         }
 
         protected void RegisterHostRangeFilter(ContainerBuilder builder, HostRangeFilterRuleInfo filter)
         {
-            if (filter.IsDynamic)
+            if (filter is LocalRangeFilterRuleInfo)
             {
-                builder.RegisterType<DynamicHostRangeFilterRule>()
-                    .WithParameter(TypedParameter.From(filter.Type))
-                    .WithParameter(NetworkHostRangeParameter.FindBy(filter.Name!))
-                    .As<FilterRule>().As<HostRangeFilterRule>()
-                    .WithMetadata("tag", _tagName)
-                    .SingleInstance();
+                RegisterRule<LocalRangeFilterRule>(builder, filter);
+            }
+            else if (filter.IsDynamic)
+            {
+                RegisterRule<DynamicHostRangeFilterRule>(builder, filter)
+                    .WithParameter(NetworkHostRangeParameter.FindBy(filter.Name!));
             }
             else if (filter.AddressRange is IPAddressRange addressRange)
             {
-                builder.RegisterType<StaticHostRangeFilterRule>()
-                    .WithParameter(TypedParameter.From(filter.Type))
-                    .WithParameter(TypedParameter.From(addressRange))
-                    .As<FilterRule>().As<HostRangeFilterRule>()
-                    .WithMetadata("tag", _tagName)
-                    .SingleInstance();
+                RegisterRule<StaticHostRangeFilterRule>(builder, filter)
+                    .WithParameter(TypedParameter.From(addressRange));
+            }
+            else
+            {
+                throw new ArgumentException("A host range filter requires a name or an address range.", nameof(filter));
             }
         }
 
-        private void RegisterManyHostFilter<I, F>(ContainerBuilder builder, I? filter) where I : EveryHostFilterRuleInfo where F : EveryHostFilterRule
+        private void RegisterManyHostFilter<T>(ContainerBuilder builder, EveryHostFilterRuleInfo filter) where T : EveryHostFilterRule
         {
-            if (filter != null)
-            {
-                var register = builder.RegisterType<F>().As<FilterRule>()
-                    .WithParameter(TypedParameter.From(filter.Type))
-                    .WithProperty(HostFilterRulesParameter.From(filter))
-                    .WithMetadata("tag", _tagName)
-                    .SingleInstance()
-                    .AsSelf();
-
-                RememberDynamicHostFilters(filter);
-            }
-        }
-
-        protected void RegisterEveryHostFilter(ContainerBuilder builder, EveryHostFilterRuleInfo? filter) =>
-            RegisterManyHostFilter<EveryHostFilterRuleInfo, EveryHostFilterRule>(builder, filter);
-
-        protected void RegisterForeignHostFilter(ContainerBuilder builder, ForeignHostFilterRuleInfo? filter) =>
-            RegisterManyHostFilter<ForeignHostFilterRuleInfo, ForeignHostFilterRule>(builder, filter);
-
-        protected void RegisterServiceFilters(ContainerBuilder builder, IEnumerable<ServiceFilterRuleInfo> filters)
-        {
-            foreach (var filter in filters)
-            {
-                RegisterServiceFilter(builder, filter);
-            }
+            RegisterRule<T>(builder, filter).WithProperty(RegisterNestedFilterRules<HostFilterRule>(builder, filter));
         }
 
         protected void RegisterServiceFilter(ContainerBuilder builder, ServiceFilterRuleInfo filter)
         {
-            foreach (var service in filter)
+            var children = RegisterNestedFilterRules<HostFilterRule>(builder, filter);
+
+            foreach (var service in filter.Service)
             {
-                builder.RegisterType<ServiceFilterRule>().As<FilterRule>()
-                    .WithParameter(TypedParameter.From(filter.Type))
+                RegisterRule<ServiceFilterRule>(builder, filter)
                     .WithParameter(TypedParameter.From(service))
-                    .WithProperty(HostFilterRulesParameter.From(filter))
-                    .WithMetadata("tag", _tagName)
-                    .SingleInstance()
-                    .AsSelf();
+                    .WithProperty(children);
 
                 if (filter.Type is FilterRuleType.Must or FilterRuleType.May)
-                {
-                    RegisterServiceTraffic(builder, [service]);
-                }
+                    RegisterServiceTrafficFilter(builder, [service]);
             }
-
-            RememberDynamicHostFilters(filter);
         }
 
         /// <summary>Capture selection belongs to the service, independently of its admission rules.</summary>
-        protected void RegisterServiceTraffic(ContainerBuilder builder, IEnumerable<IPService> ports, bool needsPayload = false)
+        protected void RegisterServiceTrafficFilter(ContainerBuilder builder, IEnumerable<IPService> ports, bool needsPayload = false)
         {
             foreach (var port in ports.Distinct())
             {
@@ -169,55 +170,32 @@ namespace MadWizard.Desomnia.Network.Context
             }
         }
 
-        protected void RegisterHTTPRequestFilters(ContainerBuilder builder, IEnumerable<HTTPRequestFilterRuleInfo> filters, ref bool needsPayload)
-        {
-            foreach (var filter in filters)
-            {
-                builder.RegisterType<HTTPRequestFilterRule>().As<FilterRule>()
-                    .WithParameter(TypedParameter.From(filter.Type))
-                    .WithParameter(TypedParameter.From<HTTPRequestPattern>(filter))
-                    .WithParameter(nameof(HTTPRequestFilterRule.HostRules), Array.Empty<HostFilterRule>())
-                    .WithParameter(nameof(HTTPRequestFilterRule.RequestRules), Array.Empty<HTTPRequestFilterRule>()) // TODO: Implement nested rules recursively
-                    .WithMetadata("tag", _tagName)
-                    .SingleInstance();
-
-                needsPayload |= true;
-            }
-        }
-
         protected void RegisterPingFilter(ContainerBuilder builder, PingFilterRuleInfo? filter)
         {
-            if (filter is not null)
+            if (filter != null)
             {
                 if (filter.Type is FilterRuleType.Must or FilterRuleType.May)
                     RegisterTrafficFilter(builder, new ICMPEchoTrafficType());
 
-                builder.RegisterType<PingFilterRule>().As<FilterRule>()
-                    .WithParameter(TypedParameter.From(filter.Type))
-                    .WithParameter(HostFilterRulesParameter.From(filter))
-                    .WithMetadata("tag", _tagName)
-                    .SingleInstance()
-                    .AsSelf();
+                var children = RegisterNestedFilterRules<HostFilterRule>(builder, filter);
 
-                RememberDynamicHostFilters(filter);
+                RegisterRule<PingFilterRule>(builder, filter)
+                    .WithParameter(children);
             }
         }
 
-        #region Dynamic FilterRule Host resolution
-        protected void RememberDynamicHostFilters(IPFilterRuleInfo rule)
+        #region Dynamic HostFilterRule resolution
+        private void RememberDynamicHostFilters(IEnumerable<IFilterRuleInfo> rules)
         {
-            foreach (var host in rule.HostFilterRule)
+            foreach (var name in FilterRuleReferences.GetHostReferences(rules))
             {
-                if (host.IsDynamic)
-                {
-                    _dynamicHostFilters.Add(host);
-                }
+                _dynamicHostFilters.Add(name);
             }
         }
 
         public IEnumerable<string> FindMissingDynamicHosts(IEnumerable<NetworkHost> hosts)
         {
-            foreach (string name in _dynamicHostFilters.Where(f => f.IsDynamic).Select(f => f.Name).OfType<string>().Distinct())
+            foreach (string name in _dynamicHostFilters.Distinct())
             {
                 if (!hosts.Any(host => host.Name == name))
                 {
@@ -231,5 +209,95 @@ namespace MadWizard.Desomnia.Network.Context
             Scope?.Resolve<FilterRule[]>();
         }
         #endregion
+
+    }
+
+    file static class FilterContextExt
+    {
+        const string FILTER_OPTIONS    = "filterOptions";
+
+        public readonly record struct FilterRuleOptions
+        {
+            internal string? TagName { get; init; }
+
+            internal object? Group { get; init; }
+        }
+
+        extension(ContainerBuilder builder)
+        {
+            private FilterRuleOptions? Options
+            {
+                get
+                {
+                    if (builder.Properties.TryGetValue(FILTER_OPTIONS, out object? opt) && opt is FilterRuleOptions options)
+                    {
+                        return options;
+                    }
+
+                    return null;
+                }
+
+                set
+                {
+                    builder.Properties[FILTER_OPTIONS] = value;
+                }
+            }
+
+            private IDisposable Use(FilterRuleOptions options)
+            {
+                var previous = builder.Options;
+
+                builder.Options = options;
+
+                return Disposable.Create(() => builder.Options = previous);
+            }
+
+            public void UseTaggedFilterRules(string tagName)
+            {
+                // A child builder may inherit its parent's tag, but an active nested group must remain intact.
+                if (builder.Options?.Group is not null)
+                    throw new InvalidOperationException("FilterRule tag must be applied before creating nested filter rules.");
+
+                builder.RegisterComposite<RuleFilter, IFilter>()
+                    .WithParameter(new FilterRulesParameter(tagName));
+
+                builder.Options = new() { TagName = tagName };
+            }
+
+            public IDisposable RegisterNestedFilterRules<T>(out NestedFilterRulesParameter<T> children) where T : FilterRule
+            {
+                var group = new object();
+
+                children = new NestedFilterRulesParameter<T>(group);
+
+                return builder.Use((builder.Options ?? default) with { Group = group });
+            }
+
+            public IRegistrationBuilder<T, ConcreteReflectionActivatorData, SingleRegistrationStyle> RegisterFilterRule<T>(FilterRuleType type) where T : FilterRule
+            {
+                var reg = builder.RegisterType<T>()
+                    .WithParameter(TypedParameter.From(type))
+                    .SingleInstance();
+
+                var options = builder.Options ?? default;
+
+                if (options.TagName is string tag)
+                {
+                    reg.WithMetadata("tag", tag);
+                }
+
+                if (options.Group is object group)
+                {
+                    reg.Keyed<FilterRule>(group);
+                }
+                else
+                {
+                    reg.As<FilterRule>();
+                }
+
+                return reg;
+            }
+
+        }
     }
 }

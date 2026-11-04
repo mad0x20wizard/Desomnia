@@ -18,4 +18,6 @@ namespace MadWizard.Desomnia.Network.Context.Parameters
 
         internal static LocalHostParameter<T> FindBy() => new();
     }
+
+    internal class LocalHostParameter : LocalHostParameter<LocalHost>;
 }
