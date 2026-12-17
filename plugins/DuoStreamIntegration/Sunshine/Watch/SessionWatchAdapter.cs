@@ -12,9 +12,20 @@ namespace MadWizard.Desomnia.Service.Duo.Sunshine.Watch
         public required DuoSessionMonitor   DuoSessionMonitor   { private get; init; }
         public required SessionMonitor      SessionMonitor      { private get; init; }
 
-        static bool IsConnectedTo(DuoInstance instance, ISession session)
+        private bool IsConnectedTo(DuoInstance instance, ISession session)
         {
-            return instance.Name == session.ClientName && instance.Settings.UserName == session.UserName;
+            if (instance.Settings.UserName != session.UserName)
+                return false;
+
+            if (session.IsHeadless)
+            {
+                // Use the entire context: during startup other instances may not yet be tracked.
+                var settings = DuoSessionMonitor.Context?.Settings.Instances;
+
+                return settings.HasValue && settings.Value.Count(i => i.UserName == instance.Settings.UserName) == 1;
+            }
+
+            return instance.Name == session.ClientName;
         }
 
         internal void Attach()

@@ -16,6 +16,8 @@ namespace MadWizard.Desomnia.Service.Duo
 
         public required Func<DuoSettings, Owned<DuoServiceContext>> CreateContext { private get; init; }
 
+        internal DuoServiceContext? Context => _context?.Value;
+
         private Owned<DuoServiceContext>? _context;
 
         CancellationTokenSource? _startup;

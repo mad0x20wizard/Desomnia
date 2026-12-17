@@ -20,21 +20,20 @@ namespace MadWizard.Desomnia.Service.Duo.Manager.Watcher
 
         protected override DuoInstance FindInstance(IEnumerable<DuoInstance> instances, EventRecord record)
         {
-            var matches =
-                from item in record.Properties let text = item.Value.ToString()
-                    where text is not null
-                from instance in instances 
-                    where text.Contains('"' + instance.Name + '"') 
-                select instance;
+            // Data[0] is the human-readable message; Data[1] is the instance name.
+            // Do not infer identity from message text or other event properties.
+            var properties = record.Properties;
+            if (properties.Count < 2 || properties[1].Value is not string name || string.IsNullOrWhiteSpace(name))
+                throw new KeyNotFoundException("Duo event does not identify a known instance.");
 
-            try
+            var matches = instances.Where(instance => instance.Name == name).ToArray();
+
+            return matches.Length switch
             {
-                return matches.SingleOrDefault() ?? throw new KeyNotFoundException("Duo event does not identify a known instance.");
-            }
-            catch (InvalidOperationException)
-            {
-                throw new AmbiguousInstanceNameException([.. matches.Select(instance => instance.Name)]);
-            }
+                1 => matches[0],
+                0 => throw new KeyNotFoundException("Duo event does not identify a known instance."),
+                _ => throw new AmbiguousInstanceNameException([.. matches.Select(instance => instance.Name)])
+            };
         }
     }
 }
